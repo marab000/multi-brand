@@ -1,4 +1,6 @@
 import { sql } from '$lib/db';
+import { attachBadges } from '$lib/server/badges';
+import { applyBrandDiscounts } from '$lib/server/brandDiscounts';
 
 /**
  * «Хиты продаж» на главной: ручной список товаров, порядок в списке =
@@ -24,9 +26,9 @@ async function ensureTable() {
 /** Карточки блока «Хиты продаж» — тот же набор полей, что давал автоподбор */
 export async function getHomeHits(): Promise<any[]> {
   await ensureTable();
-  return sql`
+  const rows = await sql`
     SELECT p.id, p.name, p.product_type, p.price_rrc, p.price_ric, p.specs,
-           p.brand,
+           p.brand, p.catalog_group_slug,
            COALESCE(json_agg(pi ORDER BY pi.position ASC) FILTER (WHERE pi.id IS NOT NULL), '[]') AS images
     FROM home_hits h
     JOIN products p ON p.id = h.product_id
@@ -36,6 +38,10 @@ export async function getHomeHits(): Promise<any[]> {
     GROUP BY p.id, h.position, h.created_at
     ORDER BY h.position ASC, h.created_at ASC
   `;
+  // з.9/з.8 ТЗ: ручные плашки и матричная цена на карточках хитов
+  await attachBadges(rows);
+  await applyBrandDiscounts(rows);
+  return rows;
 }
 
 /** Список для админки: товар + одно фото для превью */

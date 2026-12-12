@@ -2,6 +2,9 @@ import { sql } from '$lib/db';
 import { normalize, expandQuery, resolveBrands } from '$lib/search/normalize';
 import { brandAliases } from '$lib/search/brands';
 import { synonyms } from '$lib/search/synonyms';
+import { getExcludedRules, type ExcludedRule } from '$lib/server/tetrasis';
+import { attachBadges } from '$lib/server/badges';
+import { applyBrandDiscounts } from '$lib/server/brandDiscounts';
 
 export interface CatalogScope {
   rootSlug: string;
@@ -27,6 +30,9 @@ export interface CatalogFilters {
   /** Точное совпадение спеки (ключ — из кода, не из пользовательского ввода):
    *  например { key: 'Тип', value: 'автоматическая' } для кофемашин */
   specEquals?: { key: string; value: string };
+  /** Исключения «бренд × категория поставщика» (з.13 ТЗ): подставляет
+   *  countProducts/fetchProducts из настроек Тетриса, вызывающие не передают */
+  excludedRules?: ExcludedRule[];
   sort?: 'default' | 'price_asc' | 'price_desc';
 }
 
@@ -313,8 +319,42 @@ export function buildWhere(filters: CatalogFilters, initialValues: any[] = []) {
       }
     }
   }
+  // исключения «бренд × категория поставщика» (з.13 ТЗ): один предикат на всю
+  // витрину — каталог, поиск, бренд-страницы; правила только выключающие.
+  // Каждая пара — отдельное NOT, между ними AND (товар скрыт, если попал хоть в одну)
+  appendExcludedRulesConditions(filters.excludedRules, conditions, values, 'p.');
   const whereClause = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
   return { whereClause, values };
+}
+
+/** Условия исключений «бренд × категория» (з.13 ТЗ). Глобальные правила
+ *  (brand: null) пропускаются — их снимает чистящая проводка синка. */
+export function appendExcludedRulesConditions(
+  rules: ExcludedRule[] | undefined,
+  conditions: string[],
+  values: any[],
+  alias: '' | 'p.' = 'p.'
+) {
+  if (!rules?.length) return;
+  const byCategory = new Map<string, string[]>();
+  for (const rule of rules) {
+    if (!rule.brand) continue;
+    const cat = rule.category.trim().toLowerCase();
+    if (!cat) continue;
+    const brands = byCategory.get(cat) ?? [];
+    const brand = rule.brand.trim().toLowerCase();
+    if (brand && !brands.includes(brand)) brands.push(brand);
+    if (brands.length) byCategory.set(cat, brands);
+  }
+  for (const [cat, brands] of byCategory) {
+    values.push(cat);
+    const catIdx = values.length;
+    values.push(brands);
+    const brandsIdx = values.length;
+    conditions.push(
+      `NOT (LOWER(TRIM(COALESCE(${alias}category, ''))) = $${catIdx} AND LOWER(${alias}brand->>'name') = ANY($${brandsIdx}))`
+    );
+  }
 }
 
 function buildOrderBy(sort?: CatalogFilters['sort'], search?: string, searchParamIdx?: number) {
@@ -361,7 +401,8 @@ export async function countProducts(filters: CatalogFilters): Promise<number> {
   try {
     // в отличие от fetchProducts, COUNT не использует поисковую строку в ORDER BY,
     // поэтому слот под неё резервировать нельзя: неиспользуемый $1 → Postgres 42P18
-    const { whereClause, values } = buildWhere(filters);
+    const excludedRules = await getExcludedRules();
+    const { whereClause, values } = buildWhere({ ...filters, excludedRules });
     const query = `
       SELECT COUNT(*) AS total
       FROM products p
@@ -385,7 +426,8 @@ export async function fetchProducts(filters: CatalogFilters, limit = 50, offset 
       initialValues.push(filters.search.trim());
       searchParamIdx = initialValues.length;
     }
-    const { whereClause, values } = buildWhere(filters, initialValues);
+    const excludedRules = await getExcludedRules();
+    const { whereClause, values } = buildWhere({ ...filters, excludedRules }, initialValues);
     const orderBy = buildOrderBy(filters.sort, filters.search, searchParamIdx);
     // без p.raw — полный 1С-дамп не нужен списку карточек и утяжеляет SSR
     const query = `
@@ -408,6 +450,10 @@ export async function fetchProducts(filters: CatalogFilters, limit = 50, offset 
     `;
     const rows = await sql.unsafe(query, values);
     const total = rows.length ? Number(rows[0].total_count) : 0;
+    // з.9/з.8 ТЗ: ручные плашки и матричная скидка «бренд × категория» —
+    // единая точка для всех листингов (каталог, поиск, бренд-страницы)
+    await attachBadges(rows);
+    await applyBrandDiscounts(rows);
     return { products: rows, total };
   } catch (err) {
     console.error('❌ SQL ERROR:', err);

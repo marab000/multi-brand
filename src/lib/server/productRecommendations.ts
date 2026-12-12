@@ -85,14 +85,14 @@ export async function searchProducts(query: string, limit = 8) {
   const q = query.trim();
   if (q.length < 2) return [];
   return sql`
-    SELECT p.id, p.name, p.product_type, p.price_rrc, p.brand,
+    SELECT p.id, p.name, p.product_type, p.price_rrc, p.price_ric, p.brand,
            COALESCE(
              (SELECT pi.url FROM product_images pi WHERE pi.product_id = p.id ORDER BY pi.position ASC LIMIT 1),
              NULL
            ) AS image_url
     FROM products p
     WHERE p.name ILIKE ${'%' + q + '%'}
-      AND p.price_rrc IS NOT NULL
+      AND COALESCE(p.price_rrc, p.price_ric) IS NOT NULL
     ORDER BY p.name ASC
     LIMIT ${limit}
   `;

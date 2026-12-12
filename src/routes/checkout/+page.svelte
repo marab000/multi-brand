@@ -125,14 +125,32 @@
       toast.error('Ошибка при оформлении заказа');
     }
   };
-  // Скидка корзины показывается бонусами: начисляем баллы и списываем в счёт оплаты
+  // Скидка корзины показывается бонусами: начисляем баллы и списываем в счёт оплаты.
+  // Матричные товары «бренд × категория» (з.8 ТЗ) корзинный процент не получают
+  const brandGroupDiscounts = data.brandGroupDiscounts ?? [];
+  const matchMatrixPercent = (brand?: string | null, group?: string | null) => {
+    if (!brand || !group) return 0;
+    const b = brand.toLowerCase();
+    const g = group.toLowerCase();
+    for (const rule of brandGroupDiscounts) {
+      if (rule.brand.toLowerCase() === b && rule.group === g) return rule.percent;
+    }
+    return 0;
+  };
+  const isMatrixItem = (i: {
+    brand?: string | null;
+    catalogGroup?: string | null;
+    matrixDiscounted?: boolean;
+  }) => i.matrixDiscounted === true || matchMatrixPercent(i.brand, i.catalogGroup) > 0;
   const itemDiscountedPrice = (i: {
     price: number;
     qty: number;
     brand?: string | null;
     protected?: boolean;
+    catalogGroup?: string | null;
+    matrixDiscounted?: boolean;
   }) =>
-    isDiscountExcludedBrand(i.brand, i.protected, excludedBrands)
+    isDiscountExcludedBrand(i.brand, i.protected, excludedBrands) || isMatrixItem(i)
       ? i.price
       : applyCartDiscount(i.price, cartDiscountPercent);
   const total = $derived($cart.reduce((sum, i) => sum + i.price * i.qty, 0));

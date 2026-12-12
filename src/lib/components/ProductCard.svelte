@@ -8,7 +8,9 @@
     Plus,
     Star,
     Heart,
-    ShoppingCart
+    ShoppingCart,
+    ChevronLeft,
+    ChevronRight
   } from 'lucide-svelte';
   import Installment from '$lib/components/Installment.svelte';
   import CartButton from '$lib/components/CartButton.svelte';
@@ -47,10 +49,49 @@
     const w = window.open(YANDEX_MAPS_URL, '_blank');
     if (!w) window.location.href = YANDEX_MAPS_URL;
   };
-  const price = getProductPrice(product);
+  const price = product.final_price != null ? Number(product.final_price) : getProductPrice(product);
   const oldPrice = getBaseProductPrice(product);
-  const hasDiscount = hasProductDiscount(product) && oldPrice !== null && oldPrice > price;
+  // з.8 ТЗ: процент из матрицы «бренд × категория» (считается на сервере в fetchProducts)
+  const matrixPercent = $derived(
+    product.discount_percent != null && product.final_price != null
+      ? Math.round(Number(product.discount_percent))
+      : 0
+  );
+  // матричная цена тоже даёт скидку — даже если hasProductDiscount молчит
+  const hasDiscount =
+    (hasProductDiscount(product) || matrixPercent > 0) && oldPrice !== null && oldPrice > price;
   const saving = hasDiscount ? oldPrice - price : 0;
+  // з.9 ТЗ: ручные плашки заменяют дефолтные бейджи карточки
+  const manualBadges = $derived((product.badges ?? []) as { key: string; value: string | null }[]);
+  const hasManualBadges = $derived(manualBadges.length > 0);
+  const STATUS_KEYS = ['in_stock', 'out_of_stock', 'low_stock'];
+  const manualStatus = $derived(manualBadges.find((b) => STATUS_KEYS.includes(b.key)));
+  const STATUS_TEXT: Record<string, { text: string; tone: 'in' | 'mid' | 'order' }> = {
+    in_stock: { text: 'В наличии', tone: 'in' },
+    low_stock: { text: 'Мало осталось', tone: 'mid' },
+    out_of_stock: { text: 'Под заказ', tone: 'order' }
+  };
+  const photoBadges = $derived.by(() => {
+    const defs: Record<string, { label: string; needsValue: boolean; format?: string; tone: 'yellow' | 'green' }> = {
+      sale: { label: 'Акция', needsValue: false, tone: 'yellow' },
+      best_price: { label: 'Лучшая цена', needsValue: false, tone: 'green' },
+      product_of_month: { label: 'Товар месяца', needsValue: false, tone: 'green' },
+      economy_percent: { label: 'Экономия %', needsValue: true, format: 'Экономия {v}%', tone: 'yellow' },
+      hit: { label: 'Хит продаж', needsValue: false, tone: 'green' },
+      discount_percent: { label: 'Скидка %', needsValue: true, format: 'Скидка {v}%', tone: 'yellow' },
+      benefit_rub: { label: 'Выгода ₽', needsValue: true, format: 'Выгода {v} ₽', tone: 'yellow' },
+      kit_gift: { label: 'Подарок за комплект', needsValue: false, tone: 'green' },
+      new: { label: 'Новинка', needsValue: false, tone: 'green' }
+    };
+    return manualBadges
+      .filter((b) => !STATUS_KEYS.includes(b.key) && defs[b.key])
+      .slice(0, 4)
+      .map((b) => {
+        const def = defs[b.key];
+        const label = def.needsValue && b.value ? def.format!.replace('{v}', b.value) : def.label;
+        return { key: b.key, label, tone: def.tone };
+      });
+  });
   const ratingData = getProductRating(product.external_id || product.id || product.name);
   const stockLabel = $derived.by(() => {
     // stock из Тетриса — это остаток в штуках на складе Доскино (срок 7 дней),
@@ -127,9 +168,12 @@
       protected: isProtected
     });
   };
-  // Бонус (как на странице товара): процент от цены, исключённые бренды не участвуют
+  // Бонус (как на странице товара): процент от цены, исключённые бренды не участвуют.
+  // Матричные товары (з.8) корзинной скидки не получают — бонуса нет
   const bonus = $derived(
-    bonusPercent > 0 && !isDiscountExcludedBrand(product.brand, false, excludedBrands)
+    bonusPercent > 0 &&
+    matrixPercent === 0 &&
+    !isDiscountExcludedBrand(product.brand, false, excludedBrands)
       ? price - applyCartDiscount(price, bonusPercent)
       : 0
   );
@@ -143,7 +187,10 @@
     description: product.description,
     color: product.specs?.['Цвет'] ?? null,
     brand: product.brand?.name,
-    protected: isProtected
+    protected: isProtected,
+    // з.8 ТЗ: товар с матричной скидкой корзинный процент не получает
+    catalogGroup: product.catalog_group_slug ?? null,
+    matrixDiscounted: matrixPercent > 0
   });;
 </script>
 
@@ -163,6 +210,14 @@
       >
         <Heart size={18} fill={isFavorite ? 'currentColor' : 'none'} />
       </button>
+      {#if photoBadges.length}
+        <!-- з.9 ТЗ: ручные плашки на фото (до 4), вместо дефолтных бейджей -->
+        <div class="manual-badges">
+          {#each photoBadges as badge (badge.key)}
+            <span class="manual-badge manual-badge--{badge.tone}">{badge.label}</span>
+          {/each}
+        </div>
+      {/if}
       {#if cardImages.length > 1}
         <!-- свайп-галерея: нативный scroll-snap, без библиотек -->
         <div
@@ -185,6 +240,28 @@
             />
           {/each}
         </div>
+        <!-- ТЗ 02.12.2026 з.7: стрелки листания галереи на карточке товара.
+             Клик не должен уводить на страницу товара — preventDefault+stopPropagation -->
+        <button
+          type="button"
+          class="gallery-arrow gallery-arrow--prev"
+          class:gallery-arrow--hidden={activeSlide === 0}
+          aria-label="Предыдущее фото"
+          on:click|preventDefault|stopPropagation={() =>
+            scrollToSlide(Math.max(0, activeSlide - 1))}
+        >
+          <ChevronLeft size={16} strokeWidth={2.4} />
+        </button>
+        <button
+          type="button"
+          class="gallery-arrow gallery-arrow--next"
+          class:gallery-arrow--hidden={activeSlide >= cardImages.length - 1}
+          aria-label="Следующее фото"
+          on:click|preventDefault|stopPropagation={() =>
+            scrollToSlide(Math.min(cardImages.length - 1, activeSlide + 1))}
+        >
+          <ChevronRight size={16} strokeWidth={2.4} />
+        </button>
         <div class="dots" role="tablist" aria-label="Фото товара">
           <!-- точек максимум 6, даже если у товара 20 фото; активна последняя при листании дальше -->
           {#each Array(Math.min(cardImages.length, 6)) as _, i (i)}
@@ -218,10 +295,10 @@
         <Star size={13} fill="currentColor" strokeWidth={0} />
         <span>{ratingData.rating}</span>
       </div>
-      {#if hasDiscount}
+      {#if hasDiscount && !hasManualBadges}
         <div class="discount">
           <span>АКЦИЯ</span>
-          <b>{getDiscountLabel()}</b>
+          <b>{matrixPercent > 0 ? `-${matrixPercent}%` : getDiscountLabel()}</b>
         </div>
       {/if}
     </div>
@@ -256,7 +333,7 @@
         <span class="product-bonus__text">Бонус <b>{formatPrice(bonus)} ₽</b></span>
       </div>
     {/if}
-    {#if hasDiscount}
+    {#if hasDiscount && !hasManualBadges}
       <div class="badges">
         <span class="badge good">
           <ShieldCheck size={14} strokeWidth={2.2} />
@@ -268,7 +345,12 @@
         </span>
       </div>
     {/if}
-    {#if stockLabel}
+    {#if manualStatus}
+      <!-- з.9 ТЗ: статусная плашка заменяет строку стока -->
+      <p class="stock-note stock-note--{STATUS_TEXT[manualStatus.key].tone}">
+        {STATUS_TEXT[manualStatus.key].text}
+      </p>
+    {:else if stockLabel}
       <p class="stock-note stock-note--{stockLabel.tone}">{stockLabel.text}</p>
     {/if}
   </a>
@@ -367,6 +449,68 @@
           user-select: none;
         }
       }
+      // стрелки листания (ТЗ з.7): по краям фото, скрываются на границах
+      .gallery-arrow {
+        position: absolute;
+        top: 50%;
+        z-index: 3;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        width: 30px;
+        height: 30px;
+        padding: 0;
+        border: none;
+        border-radius: 50%;
+        background: rgba(255, 255, 255, 0.9);
+        color: #111827;
+        cursor: pointer;
+        box-shadow: 0 2px 8px rgba(0, 0, 0, 0.12);
+        transform: translateY(-50%);
+        transition:
+          background 0.15s ease,
+          opacity 0.15s ease;
+        &:hover {
+          background: #fff;
+        }
+        &--prev {
+          left: 8px;
+        }
+        &--next {
+          right: 8px;
+        }
+        &--hidden {
+          opacity: 0;
+          pointer-events: none;
+        }
+      }
+      // ручные плашки (з.9 ТЗ): столбик слева под сердечком, до 4 штук
+      .manual-badges {
+        position: absolute;
+        top: 50px;
+        left: 8px;
+        z-index: 2;
+        display: flex;
+        flex-direction: column;
+        align-items: flex-start;
+        gap: 4px;
+      }
+      .manual-badge {
+        padding: 3px 8px;
+        border-radius: 999px;
+        font-size: 0.6875rem;
+        font-weight: 700;
+        line-height: 1.2;
+        white-space: nowrap;
+        &--yellow {
+          background: $yellow;
+          color: #111827;
+        }
+        &--green {
+          background: $green;
+          color: #fff;
+        }
+      }
       .dots {
         position: absolute;
         bottom: 8px;
@@ -393,7 +537,9 @@
     }
     .discount {
       position: absolute;
-      top: 12px;
+      // под rating-бейджем (тот top: 8px, высота ~26px): лента «АКЦИЯ» и рейтинг
+      // слипались в одном углу, когда скидка есть у большинства карточек
+      top: 40px;
       right: -6px;
       display: flex;
       align-items: center;
@@ -411,14 +557,18 @@
       }
     }
     .title-row {
-      display: grid;
-      grid-template-columns: minmax(0, 1fr) auto;
+      // перенос при нехватке места (з.12.2026): длинный блок «Экономия»
+      // уходит под название вместо того, чтобы сжимать его в одну букву
+      display: flex;
+      flex-wrap: wrap;
       align-items: center;
-      gap: 12px;
+      gap: 8px 12px;
     }
     /* имя товара не в заголовке (h3 ломал иерархию H1-H2-H3), стили прежние */
     .card-name {
       margin: 0;
+      flex: 1 1 160px; // база 160px: уже — блок «Экономия» переносится под название
+      min-width: 0;
       font-size: 0.9375rem;
       font-weight: 700;
       line-height: 1.3;
@@ -435,6 +585,7 @@
       align-items: center;
       column-gap: $sp-2;
       row-gap: 2px;
+      margin-left: auto; // на широкой карточке прижата к правому краю
       padding: $sp-2 $sp-3;
       border: 1px solid #e4e7ec;
       border-radius: 8px;

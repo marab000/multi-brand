@@ -4,6 +4,8 @@ import { apiFetch } from '$lib/api';
 import { sql } from '$lib/db';
 import { applyMetaTemplate, formatPriceRub, getMetaTemplates } from '$lib/server/metaTemplates';
 import { getRecommendations } from '$lib/server/productRecommendations';
+import { getProductBadges } from '$lib/server/badges';
+import { applyBrandDiscounts } from '$lib/server/brandDiscounts';
 import { DEFAULT_CART_DISCOUNT_PERCENT, DEFAULT_EXCLUDED_BRANDS } from '$lib/utils/pricing';
 
 // ─── «С этим товаром покупают»: кросс-пары категорий ───
@@ -222,5 +224,18 @@ export const load: PageServerLoad = async ({ params, fetch, locals }) => {
     // таблицы нет — дефолт
   }
 
-  return { product, alsoBought, metaTitle, metaDescription, city: locals.city, bonusPercent, excludedBrands };
+  // з.9/з.8 ТЗ: матричная цена «бренд × категория» + ручные плашки товара
+  try {
+    await applyBrandDiscounts([product]);
+  } catch {
+    // без матрицы — обычная цена
+  }
+  let badges: { key: string; value: string | null }[] = [];
+  try {
+    badges = await getProductBadges(product.id);
+  } catch {
+    badges = [];
+  }
+
+  return { product, alsoBought, metaTitle, metaDescription, city: locals.city, bonusPercent, excludedBrands, badges };
 };

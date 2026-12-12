@@ -18,6 +18,8 @@
     Newspaper,
     PackageSearch,
     Percent,
+    Table2,
+    Tags,
     Users,
     X
   } from 'lucide-svelte';
@@ -154,6 +156,20 @@
       onclick={() => (mobileOpen = false)}
     >
       <Link2 size={16} strokeWidth={2} /> Рекоменд. / Хиты
+    </a>
+    <a
+      href="/admin/badges"
+      class={$activePath.startsWith('/admin/badges') ? 'active' : ''}
+      onclick={() => (mobileOpen = false)}
+    >
+      <Tags size={16} strokeWidth={2} /> Плашки
+    </a>
+    <a
+      href="/admin/discounts"
+      class={$activePath.startsWith('/admin/discounts') ? 'active' : ''}
+      onclick={() => (mobileOpen = false)}
+    >
+      <Table2 size={16} strokeWidth={2} /> Матрица скидок
     </a>
     <a href="/admin/settings" class={$activePath.startsWith('/admin/settings') ? 'active' : ''} onclick={() => (mobileOpen = false)}>
       <Percent size={16} strokeWidth={2} /> Скидка

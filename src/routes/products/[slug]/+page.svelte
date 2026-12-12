@@ -38,6 +38,7 @@
       city?: string;
       bonusPercent?: number;
       excludedBrands?: string[];
+      badges?: { key: string; value: string | null }[];
     };
   }>();
   const p = $derived(data.product);
@@ -50,23 +51,62 @@
   // 320 хватит для миниатюр в корзине/избранном; галерея ниже строит свои варианты
   const image = $derived(imgUrl(images[0]?.url, 320));
   const slug = $derived(slugify(p.name));
-  const price = $derived(getProductPrice(p));
+  const price = $derived(p.final_price != null ? Number(p.final_price) : getProductPrice(p));
   const oldPrice = $derived(getBaseProductPrice(p));
-  const hasDiscount = $derived(hasProductDiscount(p) && oldPrice !== null && oldPrice > price);
+  // з.8 ТЗ: процент из матрицы «бренд × категория» (считается на сервере)
+  const matrixPercent = $derived(
+    p.discount_percent != null && p.final_price != null ? Math.round(Number(p.discount_percent)) : 0
+  );
+  // матричная цена тоже даёт скидку — даже если hasProductDiscount молчит
+  const hasDiscount =
+    (hasProductDiscount(p) || matrixPercent > 0) && oldPrice !== null && oldPrice > price;
   const saving = $derived(hasDiscount && oldPrice !== null ? oldPrice - price : 0);
-  // Бонус баллами — по логике корзины: процент от цены, на исключённые бренды не начисляется
+  // з.9 ТЗ: ручные плашки с сервера — заменяют дефолтные бейджи страницы
+  const manualBadges = $derived((data.badges ?? []) as { key: string; value: string | null }[]);
+  const hasManualBadges = $derived(manualBadges.length > 0);
+  const STATUS_KEYS = ['in_stock', 'out_of_stock', 'low_stock'];
+  const manualStatus = $derived(manualBadges.find((b) => STATUS_KEYS.includes(b.key)));
+  const STATUS_TEXT: Record<string, { text: string; tone: 'in' | 'mid' | 'order' }> = {
+    in_stock: { text: 'В наличии', tone: 'in' },
+    low_stock: { text: 'Мало осталось', tone: 'mid' },
+    out_of_stock: { text: 'Под заказ', tone: 'order' }
+  };
+  const photoBadges = $derived.by(() => {
+    const defs: Record<string, { label: string; needsValue: boolean; format?: string; tone: 'yellow' | 'green' }> = {
+      sale: { label: 'Акция', needsValue: false, tone: 'yellow' },
+      best_price: { label: 'Лучшая цена', needsValue: false, tone: 'green' },
+      product_of_month: { label: 'Товар месяца', needsValue: false, tone: 'green' },
+      economy_percent: { label: 'Экономия %', needsValue: true, format: 'Экономия {v}%', tone: 'yellow' },
+      hit: { label: 'Хит продаж', needsValue: false, tone: 'green' },
+      discount_percent: { label: 'Скидка %', needsValue: true, format: 'Скидка {v}%', tone: 'yellow' },
+      benefit_rub: { label: 'Выгода ₽', needsValue: true, format: 'Выгода {v} ₽', tone: 'yellow' },
+      kit_gift: { label: 'Подарок за комплект', needsValue: false, tone: 'green' },
+      new: { label: 'Новинка', needsValue: false, tone: 'green' }
+    };
+    return manualBadges
+      .filter((b) => !STATUS_KEYS.includes(b.key) && defs[b.key])
+      .slice(0, 4)
+      .map((b) => {
+        const def = defs[b.key];
+        const label = def.needsValue && b.value ? def.format!.replace('{v}', b.value) : def.label;
+        return { key: b.key, label, tone: def.tone };
+      });
+  });
+  // Бонус баллами — по логике корзины: процент от цены, на исключённые бренды не начисляется.
+  // Матричные товары (з.8) корзинной скидки не получают — бонуса нет
   const bonus = $derived(
-    isDiscountExcludedBrand(p.brand, false, data.excludedBrands)
+    matrixPercent > 0 || isDiscountExcludedBrand(p.brand, false, data.excludedBrands)
       ? 0
       : price - applyCartDiscount(price, data.bonusPercent)
   );
   // stock из Тетриса — остаток в штуках (склад Доскино, срок 7 дней), не статус.
   // Пусто/0 — «Доставим за 5-7 дней» (решение заказчика 25.11.2026).
-  const stockLabel = $derived(
-    p.stock !== null && p.stock > 0
-      ? { text: 'В наличии — доставка от 7 дней', tone: 'in' }
-      : { text: 'Доставим за 5-7 дней', tone: 'order' }
-  );
+  const stockLabel = $derived.by(() => {
+    if (manualStatus) return STATUS_TEXT[manualStatus.key];
+    return p.stock !== null && p.stock > 0
+      ? { text: 'В наличии — доставка от 7 дней', tone: 'in' as const }
+      : { text: 'Доставим за 5-7 дней', tone: 'order' as const };
+  });
   const keySpecs = $derived(getKeySpecs(p));
   // подзаголовок под h1: цвет · тип товара (как на референсе)
   const subline = $derived([p.specs?.['Цвет'], p.product_type].filter(Boolean).join(' · '));
@@ -148,7 +188,10 @@
     description: p.description,
     color: p.specs?.['Цвет'] ?? null,
     brand: p.brand?.name,
-    protected: isDiscountExcludedBrand(p.brand)
+    protected: isDiscountExcludedBrand(p.brand),
+    // з.8 ТЗ: товар с матричной скидкой корзинный процент не получает
+    catalogGroup: p.catalog_group_slug ?? null,
+    matrixDiscounted: matrixPercent > 0
   });
   onMount(() => {
     recentlyViewed.add({ id: p.id, name: p.name, slug, image, price, description: p.description });
@@ -233,6 +276,14 @@
     <div class="mb-3 grid w-full gap-4 lg:grid-cols-2 lg:gap-6">
       <div class="flex w-full max-w-xl min-w-0 flex-col gap-3 lg:gap-4">
         <div class="relative w-full">
+          {#if photoBadges.length}
+            <!-- з.9 ТЗ: ручные плашки на фото (до 4) -->
+            <div class="manual-badges">
+              {#each photoBadges as badge (badge.key)}
+                <span class="manual-badge manual-badge--{badge.tone}">{badge.label}</span>
+              {/each}
+            </div>
+          {/if}
           <swiper-container bind:this={mainSwiper} class="aspect-square w-full rounded-lg bg-white">
             {#if images.length}
               {#each images as img, i}
@@ -308,7 +359,12 @@
           <div class:discount-price={hasDiscount} class="product-price">{formatPrice(price)} ₽</div>
           {#if hasDiscount}
             <div class="old-product-price">{formatPrice(oldPrice)} ₽</div>
-            <div class="product-discount"><span>АКЦИЯ</span><b>{getDiscountLabel()}</b></div>
+            {#if !hasManualBadges}
+              <div class="product-discount">
+                <span>АКЦИЯ</span>
+                <b>{matrixPercent > 0 ? `-${matrixPercent}%` : getDiscountLabel()}</b>
+              </div>
+            {/if}
           {/if}
           <!-- кнопка в ряд с ценой, как в карточках каталога -->
           <div class="ml-auto">
@@ -316,7 +372,12 @@
           </div>
         </div>
         {#if stockLabel}
-          <p class="product-stock" class:product-stock--in={stockLabel.tone === 'in'}>
+          <p
+            class="product-stock"
+            class:product-stock--in={stockLabel.tone === 'in'}
+            class:product-stock--mid={stockLabel.tone === 'mid'}
+            class:product-stock--order={stockLabel.tone === 'order'}
+          >
             {stockLabel.text}
           </p>
         {/if}
@@ -697,6 +758,41 @@
     color: $green-light;
     &--in {
       color: $green;
+    }
+    &--mid {
+      color: $warning-dark;
+    }
+    &--order {
+      color: #94a3b8;
+    }
+  }
+  /* ручные плашки (з.9 ТЗ): столбик слева поверх фото */
+  .manual-badges {
+    position: absolute;
+    top: 10px;
+    left: 10px;
+    z-index: 5;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 6px;
+    pointer-events: none;
+  }
+  .manual-badge {
+    padding: 5px 12px;
+    border-radius: 999px;
+    font-size: 0.8125rem;
+    font-weight: 700;
+    line-height: 1.2;
+    white-space: nowrap;
+    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.14);
+    &--yellow {
+      background: $yellow;
+      color: #111827;
+    }
+    &--green {
+      background: $green;
+      color: #fff;
     }
   }
   .product-price-row {

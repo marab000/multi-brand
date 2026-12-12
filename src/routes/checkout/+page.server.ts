@@ -1,5 +1,6 @@
 import type { PageServerLoad } from './$types';
 import { sql } from '$lib/db';
+import { getBrandGroupDiscounts } from '$lib/server/brandDiscounts';
 import { DEFAULT_CART_DISCOUNT_PERCENT, DEFAULT_EXCLUDED_BRANDS } from '$lib/utils/pricing';
 
 export const load: PageServerLoad = async ({ locals }) => {
@@ -22,5 +23,12 @@ export const load: PageServerLoad = async ({ locals }) => {
   } catch {
     // таблицы нет — дефолт
   }
-  return { user: locals.user, cartDiscountPercent, excludedBrands, city: locals.city };
+  // матрица «бренд × категория» (з.8 ТЗ): матричные товары корзинный процент не получают
+  let brandGroupDiscounts: { brand: string; group: string; percent: number }[] = [];
+  try {
+    brandGroupDiscounts = await getBrandGroupDiscounts();
+  } catch {
+    brandGroupDiscounts = [];
+  }
+  return { user: locals.user, cartDiscountPercent, excludedBrands, brandGroupDiscounts, city: locals.city };
 };
