@@ -17,7 +17,7 @@
     MessageCircle,
     Newspaper,
     PackageSearch,
-    Percent,
+    Phone,
     Table2,
     Tags,
     Users,
@@ -172,7 +172,7 @@
       <Table2 size={16} strokeWidth={2} /> Матрица скидок
     </a>
     <a href="/admin/settings" class={$activePath.startsWith('/admin/settings') ? 'active' : ''} onclick={() => (mobileOpen = false)}>
-      <Percent size={16} strokeWidth={2} /> Скидка
+      <Phone size={16} strokeWidth={2} /> Контакты
     </a>
   {/if}
   <a class="logout" href="/admin/logout" onclick={() => (mobileOpen = false)}>
