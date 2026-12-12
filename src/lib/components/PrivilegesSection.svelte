@@ -1,7 +1,6 @@
 <script lang="ts">
   import {
     CalendarDays,
-    ChevronRight,
     ClipboardList,
     HandCoins,
     MessageCircle,
@@ -20,36 +19,32 @@
   import managerIcon from '$lib/assets/promo/privilege-manager.webp';
   import storageIcon from '$lib/assets/promo/privilege-storage.webp';
 
-  // Рассрочка: форма банка в новой вкладке. Эксперт и хранение — локальные модалки
-  // этого компонента (уникальные макеты заказчика), заявки уходят в общий /api/leads.
-  const OTP_INSTALLMENT_URL = 'https://ecom.otpbank.ru/smart-form?config=d5869d11-fe37-421b-8f59-8ead5c3b6b2e';
+  // Эксперт и хранение — локальные модалки этого компонента (уникальные макеты
+  // заказчика), заявки уходят в общий /api/leads.
+  // ТЗ 02.12.2026 (з.4): CTA-кнопки карточек убраны — модалки expert/storage
+  // остались в коде без точек входа (вопрос о полном удалении — в отчёте).
 
-  // тексты карточек — по ревью 17.11.2026 («Всё для удобной покупки»)
+  // тексты карточек — по ревью 17.11.2026 («Всё для удобной покупки»).
+  // ТЗ 02.12.2026 (з.4): CTA-кнопки на карточках убраны
   const privileges = [
     {
-      action: 'installment' as const,
       badgeValue: '0%',
       badgeLabel: 'переплат',
       icon: installmentIcon,
       title: 'Рассрочка на 12 месяцев',
-      text: 'Без первого взноса. Ознакомьтесь с условиями и оформите заявку онлайн.',
-      cta: 'Узнать условия'
+      text: 'Без первого взноса. Ознакомьтесь с условиями и оформите заявку онлайн.'
     },
     {
-      action: 'expert' as const,
       icon: managerIcon,
       title: 'Ваш личный менеджер',
-      text: 'Подберём технику под размеры кухни, ваши задачи и бюджет. Ответим на вопросы в мессенджере.',
-      cta: 'Обсудить подбор техники'
+      text: 'Подберём технику под размеры кухни, ваши задачи и бюджет. Ответим на вопросы в мессенджере.'
     },
     {
-      action: 'storage' as const,
       badgeValue: '0 ₽',
       badgeLabel: 'за хранение',
       icon: storageIcon,
       title: 'Купите сейчас — заберите после ремонта',
-      text: 'Сохраним технику бесплатно 12 месяцев на тёплом охраняемом складе и согласуем доставку, когда кухня будет готова.',
-      cta: 'Уточнить условия хранения'
+      text: 'Сохраним технику бесплатно 12 месяцев на тёплом охраняемом складе и согласуем доставку, когда кухня будет готова.'
     }
   ];
 
@@ -202,7 +197,7 @@
 <div class="privs">
   <h2 class="privs__title">Всё для удобной покупки</h2>
   <div class="privs__grid">
-    {#each privileges as p (p.action)}
+    {#each privileges as p (p.title)}
       <article class="privs__card">
         {#if p.badgeValue}
         <span class="privs__badge">
@@ -215,30 +210,6 @@
         </div>
         <h3 class="privs__name">{p.title}</h3>
         <p class="privs__text">{p.text}</p>
-        {#if p.action === 'installment'}
-          <!-- «Рассчитать платёж» ведёт в банк — жёлтая, в один тон с остальными CTA -->
-          <a
-            class="privs__btn privs__btn--lead"
-            href={OTP_INSTALLMENT_URL}
-            target="_blank"
-            rel="noopener noreferrer"
-            data-privilege={p.action}
-          >
-            {p.cta}
-            <span class="privs__btn-arrow"><ChevronRight size={13} strokeWidth={2.4} /></span>
-          </a>
-        {:else}
-          <!-- лид-кнопки (эксперт, хранение) — жёлтые, как остальные CTA на форму -->
-          <button
-            type="button"
-            class="privs__btn privs__btn--lead"
-            data-privilege={p.action}
-            onclick={() => (p.action === 'expert' ? (expertOpen = true) : (storageOpen = true))}
-          >
-            {p.cta}
-            <span class="privs__btn-arrow"><ChevronRight size={13} strokeWidth={2.4} /></span>
-          </button>
-        {/if}
       </article>
     {/each}
   </div>
@@ -500,79 +471,13 @@
       color: #111827;
     }
 
-    // растёт и занимает свободную высоту карточки — кнопки выравниваются по нижней кромке
+    // растёт и занимает свободную высоту карточки — карточки одной высоты в строке
     &__text {
       flex: 1 1 auto;
       margin: 0;
       font-size: 0.8rem;
       line-height: 1.4;
       color: #64748b;
-    }
-
-    &__btn {
-      display: inline-flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: $sp-2;
-      width: 100%;
-      // 240px: с золотым кружком-шевроном длинные подписи («Обсудить подбор
-      // техники») вылезали за капсулу при 200px
-      max-width: 244px;
-      height: 36px;
-      padding: 0 8px 0 16px;
-      border: 1px solid rgba($green, 0.35);
-      border-radius: 999px;
-      background: #fff;
-      color: #111827;
-      font-size: 0.82rem;
-      font-weight: 600;
-      text-decoration: none;
-      white-space: nowrap;
-      cursor: pointer;
-      transition:
-        border-color 0.15s ease,
-        background 0.15s ease,
-        color 0.15s ease;
-
-      &:hover:not(:disabled) {
-        border-color: $green;
-        background: rgba($green, 0.06);
-        color: $green;
-      }
-    }
-
-    // кнопки, открывающие форму заявки (эксперт, хранение): брендовый зелёный
-    // с белым текстом — «жёлтые заменить на зелёные» (ревью 23.11)
-    &__btn--lead {
-      border-color: transparent;
-      background: $green-cta;
-      color: #fff;
-
-      &:hover:not(:disabled) {
-        border-color: transparent;
-        background: color.scale($green-cta, $lightness: -10%);
-        color: #fff;
-      }
-
-      // золотой кружок на зелёной заливке конфликтовал со схемой — белый
-      // круг, шеврон зелёный (как белые стрелки omo-плиток)
-      .privs__btn-arrow {
-        background: #fff;
-        color: $green;
-      }
-    }
-    // шеврон в золотом кружке — как стрелки карточек OMOIKIRI (ревью: «стрелки
-    // как у омойкири золотистые» = шевроны на кнопках)
-    &__btn-arrow {
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      width: 22px;
-      height: 22px;
-      border-radius: 50%;
-      background: $gold-gradient;
-      color: $gold-ink;
-      flex: 0 0 auto;
     }
 
     @media (max-width: 639px) {

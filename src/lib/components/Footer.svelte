@@ -92,7 +92,7 @@
       </p>
       <a class="footer__phone" href="tel:{phoneHref}">{phone}</a>
       <p class="footer__phone-note">
-        Звонок по России бесплатный<br />Принимаем звонки ежедневно: 9:00–21:00
+        Звонок бесплатный<br />Принимаем звонки ежедневно: 9:00–21:00
       </p>
       <a class="footer__email" href="mailto:{email}">{email}</a>
 

@@ -344,7 +344,16 @@
                 <div class="acc-cat__card" transition:slide={slideTransition}>
                   <div class="acc-cat__chips">
                     {#each root.groups as group}
-                      <a class="acc-cat__chip" href={group.href}>{group.name}</a>
+                      {#if root.slug === 'vstraivaemaya-tehnika' &&
+                        group.slug === 'stiralnye-i-sushilnye-mashiny'}
+                        <!-- з.12.2026: раздельные категории стирки/сушки (листья
+                             из catalogTree) — пилюли вместо объединённой группы -->
+                        {#each group.leaves as leaf (leaf.href)}
+                          <a class="acc-cat__chip" href={leaf.href}>{leaf.title}</a>
+                        {/each}
+                      {:else}
+                        <a class="acc-cat__chip" href={group.href}>{group.name}</a>
+                      {/if}
                     {/each}
                   </div>
                   <a class="acc-cat__all" href={root.href}
