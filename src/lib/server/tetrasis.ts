@@ -178,19 +178,110 @@ async function bootstrapExcludedCategories(): Promise<string[]> {
 	return [];
 }
 
-/** Список исключённых категорий синка; при первом обращении сеется из json-бутстрапа. */
-export async function getExcludedCategories(): Promise<string[]> {
-	const stored = await getSetting(EXCLUDED_CATEGORIES_KEY);
-	if (Array.isArray(stored)) return stored.map((s) => String(s).trim()).filter(Boolean);
-	const bootstrap = await bootstrapExcludedCategories();
-	await putSetting(EXCLUDED_CATEGORIES_KEY, bootstrap);
-	return bootstrap;
+/**
+ * Исключения синка — один механизм для всего: ключ хранит смешанный массив,
+ * строка = глобальное исключение категории, объект { brand, category } =
+ * исключение категории внутри конкретного бренда (ТЗ 10.12.2026, з.13).
+ * Правила аддитивные и только выключающие: совпало любое — товар скрыт.
+ */
+export type ExcludedRule = { brand: string | null; category: string };
+
+let excludedRulesCache: { at: number; rules: ExcludedRule[] } | null = null;
+const EXCLUDED_RULES_TTL_MS = 10_000;
+
+async function bootstrapExcludedRules(): Promise<ExcludedRule[]> {
+	return (await bootstrapExcludedCategories()).map((category) => ({ brand: null, category }));
 }
 
-export async function saveExcludedCategories(list: string[]): Promise<string[]> {
-	const clean = [...new Set(list.map((s) => String(s).trim()).filter(Boolean))];
+function parseExcludedRules(stored: any): ExcludedRule[] {
+	if (!Array.isArray(stored)) return [];
+	const rules: ExcludedRule[] = [];
+	for (const item of stored) {
+		if (typeof item === 'string') {
+			const category = item.trim();
+			// «[object Object]» — след склейки объекта со строкой, такого правила быть не может
+			if (category && category !== '[object Object]') rules.push({ brand: null, category });
+		} else if (item && typeof item === 'object' && typeof item.category === 'string') {
+			const category = item.category.trim();
+			const brand = typeof item.brand === 'string' ? item.brand.trim() : '';
+			// brand: null — глобальное правило, brand: «…» — правило внутри бренда
+			if (category && category !== '[object Object]') rules.push({ brand: brand || null, category });
+		}
+	}
+	return rules;
+}
+
+/** Все правила исключений (глобальные + брендовые); 10с кэш, сброс при сохранении. */
+export async function getExcludedRules(): Promise<ExcludedRule[]> {
+	if (excludedRulesCache && Date.now() - excludedRulesCache.at < EXCLUDED_RULES_TTL_MS) {
+		return excludedRulesCache.rules;
+	}
+	const stored = await getSetting(EXCLUDED_CATEGORIES_KEY);
+	const rules = stored !== null ? parseExcludedRules(stored) : await bootstrapExcludedRules();
+	if (stored === null) await putSetting(EXCLUDED_CATEGORIES_KEY, rules);
+	excludedRulesCache = { at: Date.now(), rules };
+	return rules;
+}
+
+export async function saveExcludedRules(rules: ExcludedRule[]): Promise<ExcludedRule[]> {
+	const seen = new Set<string>();
+	const clean: ExcludedRule[] = [];
+	for (const rule of rules) {
+		const brand = typeof rule.brand === 'string' ? rule.brand.trim() : '';
+		const category = typeof rule.category === 'string' ? rule.category.trim() : '';
+		if (!category) continue;
+		if (brand) {
+			const key = `${brand.toLowerCase()}|${category.toLowerCase()}`;
+			if (seen.has(key)) continue;
+			seen.add(key);
+			clean.push({ brand, category });
+		} else {
+			const key = `|${category.toLowerCase()}`;
+			if (seen.has(key)) continue;
+			seen.add(key);
+			clean.push({ brand: null, category });
+		}
+	}
 	await putSetting(EXCLUDED_CATEGORIES_KEY, clean);
+	excludedRulesCache = { at: Date.now(), rules: clean };
 	return clean;
+}
+
+/**
+ * Условие исключений «бренд × категория» (з.13 ТЗ) как чистый SQL-текст + значения:
+ * { text: ' AND (not (...) or not (...))', values: [категория, бренды, ...] }.
+ * alias — 'p.' внутри catalogApi либо '' для products. Плейсхолдеры $n нумеруются
+ * с 1 — вызывающий смещает индексы сам (как в buildWhere) или конкатенирует значения.
+ * Глобальные правила (brand: null) пропускаются — их снимает чистящая проводка синка.
+ */
+export function buildExclusionFilter(
+	rules: ExcludedRule[],
+	alias: '' | 'p.' = '',
+	paramOffset = 0
+): { text: string; values: any[] } {
+	const byCategory = new Map<string, string[]>();
+	for (const rule of rules) {
+		if (!rule.brand) continue;
+		const cat = rule.category.toLowerCase();
+		const brands = byCategory.get(cat) ?? [];
+		const brand = rule.brand.toLowerCase();
+		if (!brands.includes(brand)) brands.push(brand);
+		if (brands.length) byCategory.set(cat, brands);
+	}
+	if (!byCategory.size) return { text: '', values: [] };
+	const values: any[] = [];
+	const conditions: string[] = [];
+	for (const [cat, brands] of byCategory) {
+		values.push(cat);
+		const catIdx = paramOffset + values.length;
+		values.push(brands);
+		const brandsIdx = paramOffset + values.length;
+		conditions.push(
+			`LOWER(TRIM(COALESCE(${alias}category, ''))) = $${catIdx} and lower(${alias}brand->>'name') = ANY($${brandsIdx})`
+		);
+	}
+	const text = ` AND (${conditions.map((c) => `not (${c})`).join(' and ')})`;
+	return { text, values };
 }
 
 export async function setSyncState(patch: Partial<SyncState>): Promise<SyncState> {

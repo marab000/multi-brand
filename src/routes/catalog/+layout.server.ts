@@ -1,7 +1,8 @@
 import type { LayoutServerLoad } from './$types';
 import { sql } from '$lib/db';
 import type { CatalogFilters } from '$lib/server/catalogApi';
-import { buildWhere } from '$lib/server/catalogApi';
+import { appendExcludedRulesConditions, buildWhere } from '$lib/server/catalogApi';
+import { getExcludedRules } from '$lib/server/tetrasis';
 import {
   findCatalogGroupBySlug,
   findCatalogRootBySlug,
@@ -181,6 +182,9 @@ export const load: LayoutServerLoad = async ({ url }) => {
     .map((item) => item.trim())
     .filter(Boolean);
   const { filteredRoots } = await getLiveCatalog();
+  // исключения «бренд × категория» (з.13 ТЗ) — фасеты (бренды/цвета/типы) собираются
+  // из тех же запросов, что и выдача, поэтому предикат добавляется во все три ветки
+  const excludedRules = await getExcludedRules();
   const currentRoot =
     isSearchPage || landingScopes ? null : findCatalogRootBySlug(rootSlug, filteredRoots);
   const currentGroup =
@@ -195,7 +199,8 @@ export const load: LayoutServerLoad = async ({ url }) => {
       colors: url.searchParams.getAll('color'),
       priceMin: toDbPrice(url.searchParams.get('price_min')),
       priceMax: toDbPrice(url.searchParams.get('price_max')),
-      specs: buildSpecs(url)
+      specs: buildSpecs(url),
+      excludedRules
     };
     const { whereClause, values } = buildWhere(filters);
     products = (await sql.unsafe(
@@ -219,7 +224,8 @@ export const load: LayoutServerLoad = async ({ url }) => {
       colors: url.searchParams.getAll('color'),
       priceMin: toDbPrice(url.searchParams.get('price_min')),
       priceMax: toDbPrice(url.searchParams.get('price_max')),
-      specs: buildSpecs(url)
+      specs: buildSpecs(url),
+      excludedRules
     };
     const { whereClause, values } = buildWhere(filters);
     products = (await sql.unsafe(
@@ -238,11 +244,15 @@ export const load: LayoutServerLoad = async ({ url }) => {
       currentGroup?.isDynamicByProductType ? null : leafSlug,
       selectedTypes
     );
+    // фасеты (сайдбар брендов) — те же исключения, что и выдача каталога
+    const conditions: string[] = [];
+    appendExcludedRulesConditions(excludedRules, conditions, values, '');
+    const excludedSuffix = conditions.length ? ` AND ${conditions.join(' AND ')}` : '';
     products = (await sql.unsafe(
       `
         SELECT brand->>'name' AS brand_name, product_type, price_rrc, specs, catalog_root_slug, catalog_group_slug, catalog_leaf_slug
         FROM products
-        ${where}
+        ${where}${excludedSuffix}
       `,
       values
     )) as unknown as ProductScopeRow[];

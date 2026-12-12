@@ -2,6 +2,7 @@ import type { PageServerLoad } from './$types';
 import { error, redirect } from '@sveltejs/kit';
 import type { CatalogFilters } from '$lib/server/catalogApi';
 import { fetchProducts, countProducts } from '$lib/server/catalogApi';
+import { buildExclusionFilter, getExcludedRules } from '$lib/server/tetrasis';
 import {
   filterCatalogRootsByAvailability,
   findCatalogGroupBySlug,
@@ -190,27 +191,32 @@ export const load: PageServerLoad = async ({ params, url, locals }) => {
   let autoDescription: string | null = null;
   if (!isSearchPage && !hasAppliedFilters && total > 0 && currentRoot) {
     try {
-      const slugCond =
+      const slugText =
         currentLeaf?.slug != null
-          ? sql`catalog_leaf_slug = ${currentLeaf.slug}`
+          ? 'catalog_leaf_slug = $1'
           : currentGroup?.slug != null
-            ? sql`catalog_group_slug = ${currentGroup.slug}`
-            : sql`catalog_root_slug = ${currentRoot.slug}`;
-      const statsRows = await sql`
-        select
+            ? 'catalog_group_slug = $1'
+            : 'catalog_root_slug = $1';
+      const slugValue = currentLeaf?.slug ?? currentGroup?.slug ?? currentRoot?.slug;
+      // SEO-текст не должен упоминать бренды, скрытые правилами «бренд × категория» (з.13 ТЗ)
+      const excluded = buildExclusionFilter(await getExcludedRules(), '', 1);
+      const fromClause = `from products where price_rrc is not null and ${slugText}${excluded.text}`;
+      const params = [slugValue, ...excluded.values];
+      const statsRows = await sql.unsafe(
+        `select
           min(price_rrc) as min_p,
           max(price_rrc) as max_p
-        from products
-        where price_rrc is not null and ${slugCond}
-      `;
-      const brandRows = await sql`
-        select brand->>'name' as name, count(*)::int as c
-        from products
-        where price_rrc is not null and brand->>'name' is not null and ${slugCond}
+        ${fromClause}`,
+        params
+      );
+      const brandRows = await sql.unsafe(
+        `select brand->>'name' as name, count(*)::int as c
+        ${fromClause}
         group by 1
         order by 2 desc
-        limit 8
-      `;
+        limit 8`,
+        params
+      );
       const toRub = (v: any) => (v == null ? null : Math.round(Number(v) * 1000));
       seo = buildCategorySeo({
         name: title,

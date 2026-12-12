@@ -1,5 +1,6 @@
 <script lang="ts">
   import Tooltip from '$lib/components/Tooltip.svelte';
+  import { ChevronDown } from 'lucide-svelte';
 
   type SyncView = {
     state: {
@@ -42,13 +43,15 @@
   type CategoryRow = {
     name: string;
     products: number;
-    excluded: boolean;
   };
+
+  // правило исключения синка: brand=null — глобально, brand — внутри бренда (з.13 ТЗ)
+  type ExcludedRule = { brand: string | null; category: string };
 
   let {
     data
   }: {
-    data: { brands: string[]; enabled: string[]; externalBrands?: string[]; categories?: CategoryRow[]; sync: SyncView; images?: ImagesView; counts?: Record<string, number>; extCounts?: Record<string, number> };
+    data: { brands: string[]; enabled: string[]; externalBrands?: string[]; categories?: CategoryRow[]; excludedRules?: ExcludedRule[]; sync: SyncView; images?: ImagesView; counts?: Record<string, number>; extCounts?: Record<string, number> };
   } = $props();
 
   let brands: string[] = $state(data.brands ?? []);
@@ -59,10 +62,10 @@
     new Set((data.externalBrands ?? []).map((b) => b.toLowerCase()))
   );
   let categories: CategoryRow[] = $state(data.categories ?? []);
-  // список исключённых категорий (галочка на строке = синхронизируется)
-  let excludedList: string[] = $state(
-    (data.categories ?? []).filter((c) => c.excluded).map((c) => c.name)
-  );
+  // правила исключений: строка-категория — глобально, объект — внутри бренда
+  let excludedRules: ExcludedRule[] = $state(data.excludedRules ?? []);
+  // скоуп блока «Категории поставщика»: '' — все бренды (глобальные правила), иначе бренд
+  let brandScopeKey: string = $state('');
   let counts: Record<string, number> = $state(data.counts ?? {});
   let extCounts: Record<string, number> = $state(data.extCounts ?? {});
   let sync: SyncView = $state(
@@ -107,16 +110,103 @@
       ? categories.filter((c) => c.name.toLowerCase().includes(catFilter.trim().toLowerCase()))
       : categories
   );
-  const syncedCategoriesCount = $derived(categories.length - excludedList.length);
+  const brandScope = $derived(brandScopeKey === '' ? null : brandScopeKey);
+  // категории, доступные в селекторе скоупа: тетрис-бренды (внешние конвейеры синк не трогает)
+  const scopedBrandOptions = $derived(brands.filter((b: string) => !isExternal(b)));
+  // исключённые категории текущего скоупа
+  const scopedExcluded = $derived.by(() => {
+    if (brandScope === null) {
+      return excludedRules
+        .filter((r) => !r.brand)
+        .map((r) => r.category.toLowerCase());
+    }
+    return excludedRules
+      .filter((r) => r.brand?.toLowerCase() === brandScope.toLowerCase())
+      .map((r) => r.category.toLowerCase());
+  });
+  const syncedCategoriesCount = $derived(categories.length - scopedExcluded.length);
 
   function isCategoryExcluded(name: string) {
-    return excludedList.some((e) => e.toLowerCase() === name.toLowerCase());
+    return scopedExcluded.some((e) => e === name.toLowerCase());
   }
 
+  // сколько брендовых правил у категории (пометка в режиме «Все бренды»)
+  function brandRuleCount(name: string): number {
+    const key = name.toLowerCase();
+    return excludedRules.filter((r) => r.brand && r.category.toLowerCase() === key).length;
+  }
+
+  // какие бренды скрывают категорию — для тултипа пометки
+  function brandsHiding(name: string): string[] {
+    const key = name.toLowerCase();
+    return excludedRules
+      .filter((r) => r.brand && r.category.toLowerCase() === key)
+      .map((r) => r.brand!);
+  }
+
+  // ─── кастомный комбобокс выбора бренда с поиском (брендов много) ───
+  let comboOpen = $state(false);
+  // hover-тултип пометки «скрыта у N бренд.»: fixed-поповер — обычный absolute
+  // обрезается overflow-контейнером списка категорий
+  let brandTip = $state<{ x: number; y: number; brands: string[] } | null>(null);
+
+  function showBrandTip(el: HTMLElement, categoryName: string) {
+    const brands = brandsHiding(categoryName);
+    if (!brands.length) return;
+    const rect = el.getBoundingClientRect();
+    brandTip = {
+      x: Math.min(rect.left, window.innerWidth - 340),
+      y: rect.bottom + 8,
+      brands
+    };
+  }
+
+  function hideBrandTip() {
+    brandTip = null;
+  }
+  let comboQuery = $state('');
+  let comboRoot: HTMLElement | undefined = $state();
+
+  const comboOptions = $derived.by(() => {
+    const q = comboQuery.trim().toLowerCase();
+    const list = scopedBrandOptions.filter((b) => b.toLowerCase().includes(q));
+    // в опциях показываем, сколько категорий бренда скрыто (брендовые правила)
+    return list.map((b) => ({
+      name: b,
+      hidden: excludedRules.filter(
+        (r) => r.brand?.toLowerCase() === b.toLowerCase() && r.category
+      ).length
+    }));
+  });
+
+  function pickBrand(b: string) {
+    brandScopeKey = b;
+    comboOpen = false;
+    comboQuery = '';
+  }
+
+  function onDocClickCombo(e: MouseEvent) {
+    if (comboRoot && !comboRoot.contains(e.target as Node)) comboOpen = false;
+  }
+
+  $effect(() => {
+    document.addEventListener('click', onDocClickCombo);
+    return () => document.removeEventListener('click', onDocClickCombo);
+  });
+
   function toggleCategory(name: string) {
-    excludedList = isCategoryExcluded(name)
-      ? excludedList.filter((e) => e.toLowerCase() !== name.toLowerCase())
-      : [...excludedList, name];
+    const isOn = isCategoryExcluded(name);
+    const brandKey = brandScope === null ? null : brandScope;
+    const brandLower = brandKey === null ? null : brandKey.toLowerCase();
+    excludedRules = isOn
+      ? excludedRules.filter(
+          (r) =>
+            !(
+              r.category.toLowerCase() === name.toLowerCase() &&
+              (r.brand?.toLowerCase() ?? null) === brandLower
+            )
+        )
+      : [...excludedRules, { brand: brandKey, category: name }];
     scheduleSave();
   }
 
@@ -143,7 +233,7 @@
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           enabled: enabledList.filter((b: string) => !isExternal(b)),
-          excludedCategories: excludedList
+          excludedRules
         })
       });
       if (!res.ok) throw new Error(await res.text());
@@ -181,7 +271,7 @@
       // не затираем несохранённые тумблеры: включённые с сервера берём только как базу
       if (saveState !== 'saving') {
         enabledList = json.brands.filter((b: any) => b.enabled).map((b: any) => b.name);
-        excludedList = (json.categories ?? []).filter((c: any) => c.excluded).map((c: any) => c.name);
+        excludedRules = json.excludedRules ?? [];
       }
       sync = json.sync;
     } catch {
@@ -439,6 +529,64 @@
       <div class="card__title">Категории поставщика</div>
       <span class="text-secondary">Синхронизируется: {syncedCategoriesCount} из {categories.length}</span>
     </div>
+    <!-- скоуп правил (з.13 ТЗ): глобально «Все бренды» или категория внутри бренда.
+         Правила аддитивные и только выключающие — совпало любое, товар скрыт -->
+    <div class="scope-row">
+      <button
+        type="button"
+        class="scope-pill"
+        class:scope-pill--on={brandScope === null}
+        onclick={() => (brandScopeKey = '')}
+      >
+        Все бренды
+      </button>
+      <!-- кастомный комбобокс с поиском: брендов много (з.12.2026) -->
+      <div class="scope-combo" bind:this={comboRoot}>
+        <button
+          type="button"
+          class="scope-combo__trigger"
+          onclick={() => {
+            comboOpen = !comboOpen;
+            comboQuery = '';
+          }}
+          aria-expanded={comboOpen}
+        >
+          <span class="scope-combo__value" class:scope-combo__value--empty={brandScope === null}>
+            {brandScope === null ? 'внутри бренда…' : brandScope}
+          </span>
+          <ChevronDown size={15} strokeWidth={2.2} />
+        </button>
+        {#if comboOpen}
+          <div class="scope-combo__panel">
+            <input
+              class="scope-combo__search"
+              type="text"
+              placeholder="Поиск бренда…"
+              bind:value={comboQuery}
+            />
+            {#each comboOptions as opt (opt.name)}
+              <button type="button" class="scope-combo__opt" onclick={() => pickBrand(opt.name)}>
+                <span>{opt.name}</span>
+                {#if opt.hidden > 0}
+                  <span class="scope-combo__hidden">скрыто: {opt.hidden}</span>
+                {/if}
+              </button>
+            {:else}
+              <div class="empty">Бренд не найден</div>
+            {/each}
+          </div>
+        {/if}
+      </div>
+    </div>
+    <p class="text-secondary scope-hint">
+      {#if brandScope === null}
+        Режим «Все бренды»: снятая галочка выключает категорию целиком.
+      {:else}
+        Правила для <b>{brandScope}</b>: снятая галочка убирает категорию только у этого бренда.
+      {/if}
+      Товары исключённых пар «бренд × категория» исчезают с витрины сразу, из базы — при
+      следующей синхронизации. Новые товары из фида тоже не доезжают.
+    </p>
     <input class="filter" type="text" placeholder="Поиск категории…" bind:value={catFilter} />
     <div class="brands-list">
       {#each filteredCategories as cat (cat.name)}
@@ -449,7 +597,23 @@
           onclick={() => toggleCategory(cat.name)}
         >
           <span class="brand-row__check">{!isCategoryExcluded(cat.name) ? '✓' : ''}</span>
-          <span class="brand-row__name">{cat.name}</span>
+          <span class="brand-row__name">
+            {cat.name}
+            {#if brandScope === null && brandRuleCount(cat.name) > 0}
+              <!-- тултип при наведении: какие бренды скрывают категорию -->
+              <span
+                class="brand-note"
+                role="button"
+                tabindex="0"
+                onmouseenter={(e) => showBrandTip(e.currentTarget, cat.name)}
+                onmouseleave={hideBrandTip}
+                onfocus={(e) => showBrandTip(e.currentTarget, cat.name)}
+                onblur={hideBrandTip}
+              >
+                скрыта у {brandRuleCount(cat.name)} бренд.
+              </span>
+            {/if}
+          </span>
           {#if cat.products}
             <span class="brand-row__count">{cat.products} тов.</span>
           {:else}
@@ -462,10 +626,16 @@
     </div>
     <p class="text-secondary mt-3">
       Галочка — категория синхронизируется. Снятая галочка — товары категории не заносятся в базу,
-      а уже имеющиеся удаляются при следующей синхронизации (на сайте категория исчезает сразу
-      после прогона). Список собирается из живых данных поставщика
+      а уже имеющиеся удаляются при следующей синхронизации. Список собирается из живых данных
+      поставщика
     </p>
   </div>
+
+  {#if brandTip}
+    <div class="floating-tip" style="left: {brandTip.x}px; top: {brandTip.y}px;">
+      <b>скрыта у:</b> {brandTip.brands.join(', ')}
+    </div>
+  {/if}
 
   <!-- Бренды -->
   <div class="card mt-4 p-6">
@@ -651,6 +821,141 @@
     &:focus {
       border-color: $green;
     }
+  }
+  /* скоуп правил категорий (з.13 ТЗ): пилюля «Все бренды» + выбор бренда */
+  .scope-row {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    margin-bottom: 0.625rem;
+  }
+  .scope-pill {
+    padding: 0.5rem 0.875rem;
+    border: 0.0938rem solid #e4e7ec;
+    border-radius: 999px;
+    background: #fff;
+    font-size: 0.8125rem;
+    font-weight: 600;
+    color: #111827;
+    cursor: pointer;
+    transition:
+      border-color 0.15s ease,
+      background 0.15s ease,
+      color 0.15s ease;
+    &:hover {
+      border-color: $green;
+    }
+    &--on {
+      border-color: $green;
+      background: rgba($green, 0.08);
+      color: $green;
+    }
+  }
+  /* кастомный комбобокс с поиском (з.12.2026): брендов много — выбор через поиск */
+  .scope-combo {
+    position: relative;
+    flex: 0 1 auto;
+  }
+  .scope-combo__trigger {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    min-width: 11rem;
+    max-width: 22rem;
+    padding: 0.5rem 0.75rem;
+    border: 0.0938rem solid #e4e7ec;
+    border-radius: 0.625rem;
+    font-size: 0.8125rem;
+    color: #111827;
+    background: #fff;
+    cursor: pointer;
+    outline: none;
+    &:focus {
+      border-color: $green;
+    }
+  }
+  .scope-combo__value {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    &--empty {
+      color: #94a3b8;
+    }
+  }
+  .scope-combo__panel {
+    position: absolute;
+    top: calc(100% + 0.25rem);
+    left: 0;
+    z-index: 30;
+    width: max(100%, 16rem);
+    max-height: 18rem;
+    overflow-y: auto;
+    border: 0.0938rem solid #e4e7ec;
+    border-radius: 0.625rem;
+    background: #fff;
+    box-shadow: 0 12px 30px rgba(15, 23, 42, 0.14);
+  }
+  .scope-combo__search {
+    width: 100%;
+    padding: 0.5rem 0.75rem;
+    border: 0;
+    border-bottom: 0.0625rem solid #f1f5f9;
+    font-size: 0.8125rem;
+    outline: none;
+    &:focus {
+      border-bottom-color: $green;
+    }
+  }
+  .scope-combo__opt {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.625rem;
+    width: 100%;
+    padding: 0.4375rem 0.75rem;
+    border: 0;
+    background: #fff;
+    font-size: 0.8125rem;
+    color: #111827;
+    text-align: left;
+    cursor: pointer;
+    &:hover {
+      background: rgba($green, 0.06);
+    }
+  }
+  .scope-combo__hidden {
+    font-size: 0.6875rem;
+    color: #b08800;
+    white-space: nowrap;
+  }
+  .scope-hint {
+    margin: 0 0 0.75rem;
+    font-size: 0.8125rem;
+    line-height: 1.4;
+  }
+  .brand-note {
+    margin-left: 0.375rem;
+    font-size: 0.6875rem;
+    font-weight: 600;
+    color: $yellow-cta;
+    cursor: help;
+    outline: none;
+  }
+  // fixed-поповер в корне разметки: не обрезается скролл-контейнерами
+  .floating-tip {
+    position: fixed;
+    z-index: 3000;
+    width: max-content;
+    max-width: 22rem;
+    padding: 0.5rem 0.75rem;
+    border-radius: 0.625rem;
+    background: #111827;
+    color: #f8fafc;
+    font-size: 0.75rem;
+    line-height: 1.5;
+    box-shadow: 0 12px 30px rgba(15, 23, 42, 0.28);
+    pointer-events: none;
   }
   .card__title-row {
     display: flex;

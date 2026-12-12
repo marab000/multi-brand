@@ -50,6 +50,8 @@ let enabledBrands = brands
 	.filter(Boolean)
 // исключённые категории — из настроек админки («Тетрис»), до этого — excluded-categories.json
 let excludedCatSet = new Set()
+// брендовые исключения (з.13 ТЗ): Map<lower(бренд), Set(lower(категория))>
+let brandExcludedCats = new Map()
 async function log(...a) {
 	const line = `${now()} ${a.join(' ')}`
 	console.log(line)
@@ -83,13 +85,31 @@ async function setSyncState(patch) {
 	await putSetting(STATE_KEY, { ...cur, ...patch })
 }
 // включённые бренды берём из настроек админки («Тетрис» в /admin), brands.json — запасной вариант
-// исключённые категории: настройки админки — источник правды, json — запасной вариант
+// исключённые категории: настройки админки — источник правды, json — запасной вариант.
+// Ключ хранит смешанный массив: строка = глобальное исключение категории,
+// объект {brand, category} = исключение категории внутри бренда (з.13 ТЗ)
 async function loadExcludedCategories() {
 	try {
 		const v = await getSetting(EXCLUDED_KEY)
-		if (Array.isArray(v)) return { list: v.map(s => String(s).trim()).filter(Boolean), source: 'settings' }
+		if (Array.isArray(v)) {
+			const list = []
+			const brandPairs = []
+			for (const item of v) {
+				if (typeof item === 'string') {
+					const clean = item.trim()
+					if (clean && clean !== '[object Object]') list.push(clean)
+				} else if (item && typeof item === 'object' && typeof item.category === 'string') {
+					const category = item.category.trim()
+					const brand = typeof item.brand === 'string' ? item.brand.trim() : ''
+					// объект без бренда = глобальное правило категории
+					if (category && category !== '[object Object]' && !brand) list.push(category)
+					else if (category && brand) brandPairs.push({ brand, category })
+				}
+			}
+			return { list, brandPairs, source: 'settings' }
+		}
 	} catch {}
-	return { list: (excludedCategories.categories ?? []).map(s => String(s).trim()).filter(Boolean), source: 'json' }
+	return { list: (excludedCategories.categories ?? []).map(s => String(s).trim()).filter(Boolean), brandPairs: [], source: 'json' }
 }
 async function loadBrandConfig() {
 	const fallback = mergeBrandLists(brands.map(b => (typeof b === 'string' ? b : b?.name)).filter(Boolean), [])
@@ -228,8 +248,14 @@ const rows = []
 		const prices = priceMap.get(id)
 		if (!prices || !(prices.price_rrc || prices.price_opt || prices.price_ric)) continue
 		const rawCategory = item['ГруппаАналитическогоУчета'] ?? null
-		// исключённые категории не доезжают до базы (управляются в админке «Тетрис»)
-		if (rawCategory && excludedCatSet.has(String(rawCategory).trim().toLowerCase())) {
+		// исключённые категории не доезжают до базы (управляются в админке «Тетрис»):
+		// глобальные — для всех брендов, бренд×категория — внутри конкретного бренда
+		const rawCatLower = rawCategory ? String(rawCategory).trim().toLowerCase() : null
+		if (rawCatLower && excludedCatSet.has(rawCatLower)) {
+			skippedByCategory++
+			continue
+		}
+		if (rawCatLower && brandExcludedCats.get(cleanName.toLowerCase())?.has(rawCatLower)) {
 			skippedByCategory++
 			continue
 		}
@@ -309,8 +335,9 @@ const rows = []
 	const ids = rows.map(r => r.external_id)
 	// защита: если в базе бренда в разы больше, чем пришло (обрезанная выдача API),
 	// снос «лишних» пропускаем — доедет следующим нормальным прогоном.
-	// Базу считаем без исключённых категорий — их отсутствие в фиде не «сжатие».
-	const excludedArr = [...excludedCatSet]
+	// Базу считаем без исключённых категорий (глобальных и брендовых, з.13) —
+	// их отсутствие в фиде не «сжатие».
+	const excludedArr = [...excludedCatSet, ...(brandExcludedCats.get(cleanName.toLowerCase()) ?? [])]
 	const [{ n: brandCount }] = excludedArr.length
 		? await sql`
 			select count(*)::int as n from products
@@ -362,6 +389,15 @@ async function removeExcludedCategories() {
 				tx`(LOWER(TRIM(COALESCE(category, ''))) IN ${sql(list)})`)
 		).length
 	}
+	// бренд×категория (з.13 ТЗ): та же чистка по парам — 178 позиций при первом прогоне
+	for (const [brand, cats] of brandExcludedCats) {
+		for (const cat of cats) {
+			removed += (
+				await guardedDelete('excluded-brand-category', tx =>
+					tx`(lower(brand->>'name') = ${brand} and LOWER(TRIM(COALESCE(category, ''))) = ${cat})`)
+			).length
+		}
+	}
 	let query = sql``
 	let first = true
 	for (const [category, types] of Object.entries(category_product_types)) {
@@ -400,12 +436,21 @@ async function main() {
 	if (startCount < PRODUCT_FLOOR) {
 		throw new Error(`Защита: для синхронизации должно быть минимум ${PRODUCT_FLOOR} товаров, в базе ${startCount}. Условие не выполнено`)
 	}
-	const cfg = await loadBrandConfig()
+		const cfg = await loadBrandConfig()
 	enabledBrands = cfg.enabled
 	const excluded = await loadExcludedCategories()
 	excludedCatSet = new Set(excluded.list.map(c => c.toLowerCase()))
+	// брендовые исключения (з.13): lower(бренд) -> Set(lower(категория))
+	brandExcludedCats = new Map()
+	for (const pair of excluded.brandPairs ?? []) {
+		const b = pair.brand.toLowerCase()
+		const set = brandExcludedCats.get(b) ?? new Set()
+		set.add(pair.category.toLowerCase())
+		brandExcludedCats.set(b, set)
+	}
 	await log('CONFIG', 'enabled:', enabledBrands.length, 'known:', cfg.all.length,
 		'| исключённых категорий:', excludedCatSet.size, `(${excluded.source})`,
+		'| бренд×категория:', brandExcludedCats.size,
 		DRY_RUN ? 'DRY_RUN' : '')
 	const apiBrands = await safeJsonFetch(`https://tetrasis-bt.ru/exch_api.php?CODE=${API_KEY}`)
 	if (!apiBrands) throw new Error('Brands list fetch failed')

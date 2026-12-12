@@ -6,8 +6,8 @@ import {
 	saveEnabledBrands,
 	getSyncStateView,
 	cleanBrandName,
-	getExcludedCategories,
-	saveExcludedCategories,
+	getExcludedRules,
+	saveExcludedRules,
 	externalBrands
 } from '$lib/server/tetrasis';
 import type { RequestHandler } from './$types';
@@ -17,8 +17,7 @@ export const GET: RequestHandler = async ({ cookies, locals }) => {
 	await checkAdmin(cookies, locals);
 	const cfg = await getBrandConfig();
 	const view = await getSyncStateView();
-	const excluded = await getExcludedCategories();
-	const excludedSet = new Set(excluded.map((c) => c.toLowerCase()));
+	const excludedRules = await getExcludedRules();
 
 	let counts: Record<string, number> = {};
 	let extCounts: Record<string, number> = {};
@@ -48,15 +47,15 @@ export const GET: RequestHandler = async ({ cookies, locals }) => {
 	}
 
 	// категории генерируются из живых данных (что синкнулся — то в списке),
-	// плюс уже исключённые, чтобы их можно было вернуть
-	const byName = new Map<string, { name: string; products: number; excluded: boolean }>();
+	// плюс категории из правил исключений, чтобы их можно было вернуть
+	const byName = new Map<string, { name: string; products: number }>();
 	for (const r of catRows) {
 		const key = String(r.name).toLowerCase();
-		byName.set(key, { name: r.name, products: r.n, excluded: excludedSet.has(key) });
+		byName.set(key, { name: r.name, products: r.n });
 	}
-	for (const c of excluded) {
-		const key = c.toLowerCase();
-		if (!byName.has(key)) byName.set(key, { name: c, products: 0, excluded: true });
+	for (const rule of excludedRules) {
+		const key = rule.category.toLowerCase();
+		if (!byName.has(key)) byName.set(key, { name: rule.category, products: 0 });
 	}
 	const categories = [...byName.values()].sort(
 		(a, b) => b.products - a.products || a.name.localeCompare(b.name)
@@ -71,18 +70,20 @@ export const GET: RequestHandler = async ({ cookies, locals }) => {
 		})),
 		externalBrands: await externalBrands(),
 		categories,
+		excludedRules,
 		sync: view
 	});
 };
 
-// PUT — сохранить список включённых брендов и/или исключённых категорий
+// PUT — сохранить список включённых брендов и/или правила исключений
+// (строки-категории глобально + объекты {brand, category} для бренда, з.13 ТЗ)
 export const PUT: RequestHandler = async ({ request, cookies, locals }) => {
 	await checkAdmin(cookies, locals);
 	const body = await request.json().catch(() => null);
 	const enabled = body?.enabled;
-	const excludedCategories = body?.excludedCategories;
-	if (!Array.isArray(enabled) && !Array.isArray(excludedCategories)) {
-		throw error(400, 'Нужен массив enabled и/или excludedCategories');
+	const excludedRules = body?.excludedRules;
+	if (!Array.isArray(enabled) && !Array.isArray(excludedRules)) {
+		throw error(400, 'Нужен массив enabled и/или excludedRules');
 	}
 	if (enabled !== undefined) {
 		if (!Array.isArray(enabled) || !enabled.every((x: any) => typeof x === 'string')) {
@@ -91,19 +92,27 @@ export const PUT: RequestHandler = async ({ request, cookies, locals }) => {
 		if (enabled.length > 300) throw error(400, 'Слишком много брендов');
 	}
 	if (
-		excludedCategories !== undefined &&
-		(!Array.isArray(excludedCategories) ||
-			!excludedCategories.every((x: any) => typeof x === 'string') ||
-			excludedCategories.length > 200)
+		excludedRules !== undefined &&
+		(!Array.isArray(excludedRules) ||
+			excludedRules.length > 500 ||
+			!excludedRules.every(
+				(x: any) =>
+					x &&
+					typeof x === 'object' &&
+					typeof x.category === 'string' &&
+					(x.brand === null || typeof x.brand === 'string')
+			))
 	) {
-		throw error(400, 'excludedCategories должен быть массивом строк (до 200)');
+		throw error(
+			400,
+			'excludedRules должен быть массивом { brand: string|null, category: string } (до 500)'
+		);
 	}
 	if (Array.isArray(enabled)) await saveEnabledBrands(enabled);
-	if (Array.isArray(excludedCategories)) await saveExcludedCategories(excludedCategories);
+	if (Array.isArray(excludedRules)) await saveExcludedRules(excludedRules);
 	return json({
 		ok: true,
 		enabled: enabled === undefined ? undefined : (await getBrandConfig()).enabled,
-		excludedCategories:
-			excludedCategories === undefined ? undefined : await getExcludedCategories()
+		excludedRules: excludedRules === undefined ? undefined : await getExcludedRules()
 	});
 };
