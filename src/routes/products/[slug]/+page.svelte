@@ -4,7 +4,6 @@
   import { register } from 'swiper/element/bundle';
   import { formatPrice } from '$lib/utils/formatPrice';
   import {
-    applyCartDiscount,
     getBaseProductPrice,
     getDiscountLabel,
     getProductPrice,
@@ -20,7 +19,7 @@
   import { recentlyViewed } from '$lib/stores/recentlyViewed';
   import { imgUrl } from '$lib/s3Public';
   import { backHref } from '$lib/stores/backHref';
-  import { PiggyBank, Star, ChevronDown, Gift } from 'lucide-svelte';
+  import { PiggyBank, Star, ChevronDown } from 'lucide-svelte';
   import { slide } from 'svelte/transition';
   import { getKeySpecs } from '$lib/utils/keySpecs';
   register();
@@ -36,8 +35,6 @@
       product: ProductPageProduct | null;
       alsoBought?: any[];
       city?: string;
-      bonusPercent?: number;
-      excludedBrands?: string[];
       badges?: { key: string; value: string | null }[];
     };
   }>();
@@ -92,13 +89,6 @@
         return { key: b.key, label, tone: def.tone };
       });
   });
-  // Бонус баллами — по логике корзины: процент от цены, на исключённые бренды не начисляется.
-  // Матричные товары (з.8) корзинной скидки не получают — бонуса нет
-  const bonus = $derived(
-    matrixPercent > 0 || isDiscountExcludedBrand(p.brand, false, data.excludedBrands)
-      ? 0
-      : price - applyCartDiscount(price, data.bonusPercent)
-  );
   // stock из Тетриса — остаток в штуках (склад Доскино, срок 7 дней), не статус.
   // Пусто/0 — «Доставим за 5-7 дней» (решение заказчика 25.11.2026).
   const stockLabel = $derived.by(() => {
@@ -391,15 +381,6 @@
             </div>
           {/if}
         </div>
-        {#if bonus > 0}
-          <div class="product-bonus">
-            <Gift size={26} strokeWidth={1.8} />
-            <div class="product-bonus__text">
-              <b>Бонус {formatPrice(bonus)} ₽</b>
-              <span>Можно использовать весь бонус</span>
-            </div>
-          </div>
-        {/if}
         {#if keySpecs.length}
           <div class="product-keyspecs product-keyspecs--desktop">
             {#each keySpecs as ks (ks.name)}
@@ -873,35 +854,6 @@
     b {
       font-size: 1rem;
       font-weight: 700;
-    }
-  }
-  .product-bonus {
-    display: flex;
-    align-items: center;
-    gap: $sp-3;
-    padding: $sp-3 $sp-4;
-    border: 1px solid #f2e3a1;
-    border-radius: 12px;
-    background: #fbf3cd;
-    color: #111827;
-    :global(svg) {
-      flex-shrink: 0;
-      color: #111827;
-    }
-    &__text {
-      display: flex;
-      flex-direction: column;
-      gap: 2px;
-      min-width: 0;
-      b {
-        font-size: 1.125rem;
-        font-weight: 700;
-        line-height: 1.15;
-      }
-      span {
-        font-size: 0.8125rem;
-        font-weight: 600;
-      }
     }
   }
   .kit-block {

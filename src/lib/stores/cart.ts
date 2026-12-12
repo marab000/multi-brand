@@ -6,7 +6,6 @@ import { slugify } from '$lib/utils/slugify';
 import {
   getBaseProductPrice,
   getProductPrice,
-  hasProductDiscount,
   isDiscountExcludedBrand
 } from '$lib/utils/pricing';
 import type { Product } from '$lib/types/product';
@@ -87,9 +86,15 @@ function createCart() {
                 brand: product.brand?.name ?? item.brand
               } satisfies CartItem;
             }
-            const price = getProductPrice(product);
+            // матричная цена (final_price от батч-эндпоинта) приоритетнее сырой РРЦ:
+            // иначе sync затирает скидку «бренд × категория» полной ценой
+            const price =
+              (product as any).final_price != null
+                ? Number((product as any).final_price)
+                : getProductPrice(product);
             const oldPrice = getBaseProductPrice(product);
-            const hasDiscount = hasProductDiscount(product) && oldPrice !== null && oldPrice > price;
+            // скидка есть, если цена ниже базы (матрица даёт price < РРЦ)
+            const hasDiscount = oldPrice !== null && oldPrice > price;
             return {
               ...item,
               name: product.name,

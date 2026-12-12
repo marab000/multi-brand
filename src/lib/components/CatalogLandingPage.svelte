@@ -17,8 +17,6 @@
     canonical?: string | null;
     noindex?: boolean;
     breadcrumbs?: { name: string; href?: string }[];
-    bonusPercent?: number;
-    excludedBrands?: string[];
     seo?: { heading: string; paragraphs?: string[]; sectionHtml?: string } | null;
   };
 
@@ -57,8 +55,6 @@
   {#if products.length}
     <ProductList
       {products}
-      bonusPercent={data.bonusPercent ?? 0}
-      excludedBrands={data.excludedBrands ?? []}
       currentPage={data.page}
       pages={data.pages}
       currentSearch={data.currentSearch}

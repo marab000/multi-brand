@@ -1,6 +1,7 @@
 import { json } from '@sveltejs/kit';
 import { sql } from '$lib/db';
 import { sendNewOrderEmail } from '$lib/server/email';
+import { applyBrandDiscounts } from '$lib/server/brandDiscounts';
 import { getProductPrice } from '$lib/utils/pricing';
 import type { RequestHandler } from './$types';
 import type { Product } from '$lib/types/product';
@@ -22,6 +23,12 @@ export const POST: RequestHandler = async ({ request, locals }) => {
         WHERE id = ANY(${ids})
       `
     : [];
+  // матрица «бренд × категория» (з.8 ТЗ): заказ считается по ценам витрины
+  try {
+    await applyBrandDiscounts(products);
+  } catch {
+    // без матрицы — базовые цены
+  }
   const productMap = new Map(products.map((p) => [p.id, p]));
   const normalizedItems = items.map((i: any) => {
     const id = String(i.id ?? '');
@@ -30,7 +37,11 @@ export const POST: RequestHandler = async ({ request, locals }) => {
     return {
       id,
       name: product?.name ?? String(i.name ?? ''),
-      price: product ? getProductPrice(product) : Number(i.price) || 0,
+      price: product
+        ? ((product as any).final_price != null
+            ? Number((product as any).final_price)
+            : getProductPrice(product))
+        : Number(i.price) || 0,
       qty,
       slug: i.slug ? String(i.slug) : null
     };

@@ -74,8 +74,6 @@
   {#if products.length}
     <ProductList
       {products}
-      bonusPercent={data.bonusPercent ?? 0}
-      excludedBrands={data.excludedBrands ?? []}
       currentPage={data.page}
       pages={data.pages}
       currentSearch={data.currentSearch}

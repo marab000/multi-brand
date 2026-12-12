@@ -1,10 +1,6 @@
 import type { CatalogFilters, CatalogScope } from '$lib/server/catalogApi';
 import { fetchProducts } from '$lib/server/catalogApi';
 import { sql } from '$lib/db';
-import {
-  DEFAULT_CART_DISCOUNT_PERCENT,
-  DEFAULT_EXCLUDED_BRANDS
-} from '$lib/utils/pricing';
 import { toDbPrice } from '$lib/utils/formatPrice';
 import { getSeoOverride, safeCanonical } from '$lib/server/seoOverrides';
 import { looksLikeHtml, sanitizeSectionHtml } from '$lib/server/sanitizeSectionHtml';
@@ -334,8 +330,6 @@ export interface CatalogLandingData {
   noindex: boolean;
   isCatalogLanding: boolean;
   breadcrumbs: { name: string; href?: string }[];
-  bonusPercent: number;
-  excludedBrands: string[];
   seo: { heading: string; paragraphs?: string[]; sectionHtml?: string } | null;
 }
 
@@ -374,25 +368,6 @@ export async function loadSeoLandingPage(
     }
   }
 
-  // бонус как на категориях (процент из настроек)
-  let bonusPercent = DEFAULT_CART_DISCOUNT_PERCENT;
-  let excludedBrands: string[] = DEFAULT_EXCLUDED_BRANDS;
-  try {
-    const rows = await sql`SELECT key, value FROM settings WHERE key IN ('cart_discount_percent', 'excluded_brands')`;
-    for (const row of rows) {
-      if (row.key === 'cart_discount_percent') bonusPercent = Number(row.value) || 0;
-      if (row.key === 'excluded_brands') {
-        try {
-          excludedBrands = JSON.parse(row.value);
-        } catch {
-          // оставляем дефолт
-        }
-      }
-    }
-  } catch {
-    // настроек нет — дефолт
-  }
-
   return {
     products,
     total,
@@ -409,8 +384,6 @@ export async function loadSeoLandingPage(
     noindex: filtered || page > 1,
     isCatalogLanding: true,
     breadcrumbs: landing.breadcrumbs,
-    bonusPercent,
-    excludedBrands,
     seo
   };
 }

@@ -2,7 +2,6 @@
   import {
     ShieldCheck,
     BadgePercent,
-    Gift,
     PiggyBank,
     Minus,
     Plus,
@@ -16,7 +15,6 @@
   import CartButton from '$lib/components/CartButton.svelte';
   import { formatPrice } from '$lib/utils/formatPrice';
   import {
-    applyCartDiscount,
     getBaseProductPrice,
     getDiscountLabel,
     getProductPrice,
@@ -29,8 +27,6 @@
   import { imgUrl } from '$lib/s3Public';
   let {
     product,
-    bonusPercent = 0,
-    excludedBrands = [],
     note = ''
   } = $props();
   // фото по позиции — для свайп-галереи прямо в карточке каталога
@@ -168,15 +164,6 @@
       protected: isProtected
     });
   };
-  // Бонус (как на странице товара): процент от цены, исключённые бренды не участвуют.
-  // Матричные товары (з.8) корзинной скидки не получают — бонуса нет
-  const bonus = $derived(
-    bonusPercent > 0 &&
-    matrixPercent === 0 &&
-    !isDiscountExcludedBrand(product.brand, false, excludedBrands)
-      ? price - applyCartDiscount(price, bonusPercent)
-      : 0
-  );
   const cartItemData = $derived({
     id: product.id,
     name: product.name,
@@ -327,12 +314,6 @@
       <CartButton item={cartItemData} stopPropagation />
     </div>
     <Installment price={price} compact />
-    {#if bonus > 0}
-      <div class="product-bonus">
-        <Gift size={18} strokeWidth={2} />
-        <span class="product-bonus__text">Бонус <b>{formatPrice(bonus)} ₽</b></span>
-      </div>
-    {/if}
     {#if hasDiscount && !hasManualBadges}
       <div class="badges">
         <span class="badge good">
@@ -698,25 +679,6 @@
       text-decoration-color: #e31b23;
       text-decoration-thickness: 2px;
       opacity: 0.65;
-    }
-    .product-bonus {
-      display: flex;
-      align-items: center;
-      gap: $sp-2;
-      padding: $sp-1 $sp-2;
-      border: 1px solid #f2e3a1;
-      border-radius: 8px;
-      background: #fbf3cd;
-      color: #111827;
-      font-size: 0.75rem;
-      font-weight: 600;
-      :global(svg) {
-        flex-shrink: 0;
-        color: #111827;
-      }
-      &__text b {
-        font-weight: 700;
-      }
     }
     .badges {
       display: flex;

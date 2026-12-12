@@ -6,7 +6,6 @@ import { applyMetaTemplate, formatPriceRub, getMetaTemplates } from '$lib/server
 import { getRecommendations } from '$lib/server/productRecommendations';
 import { getProductBadges } from '$lib/server/badges';
 import { applyBrandDiscounts } from '$lib/server/brandDiscounts';
-import { DEFAULT_CART_DISCOUNT_PERCENT, DEFAULT_EXCLUDED_BRANDS } from '$lib/utils/pricing';
 
 // ─── «С этим товаром покупают»: кросс-пары категорий ───
 // Карта согласована с заказчиком (07.11.2026): варка↔духовка (плиты считаем
@@ -205,25 +204,6 @@ export const load: PageServerLoad = async ({ params, fetch, locals }) => {
     цена: price != null ? formatPriceRub(price) : 'уточняйте'
   }).slice(0, 300);
 
-  // Бонус (как в корзине): процент списывается баллами, на исключённые бренды не начисляется
-  let bonusPercent = DEFAULT_CART_DISCOUNT_PERCENT;
-  let excludedBrands: string[] = DEFAULT_EXCLUDED_BRANDS;
-  try {
-    const rows = await sql`SELECT key, value FROM settings WHERE key IN ('cart_discount_percent', 'excluded_brands')`;
-    for (const row of rows) {
-      if (row.key === 'cart_discount_percent') bonusPercent = Number(row.value) || 0;
-      if (row.key === 'excluded_brands') {
-        try {
-          excludedBrands = JSON.parse(row.value);
-        } catch {
-          // оставляем дефолт
-        }
-      }
-    }
-  } catch {
-    // таблицы нет — дефолт
-  }
-
   // з.9/з.8 ТЗ: матричная цена «бренд × категория» + ручные плашки товара
   try {
     await applyBrandDiscounts([product]);
@@ -237,5 +217,5 @@ export const load: PageServerLoad = async ({ params, fetch, locals }) => {
     badges = [];
   }
 
-  return { product, alsoBought, metaTitle, metaDescription, city: locals.city, bonusPercent, excludedBrands, badges };
+  return { product, alsoBought, metaTitle, metaDescription, city: locals.city, badges };
 };

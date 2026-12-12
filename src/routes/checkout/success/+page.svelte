@@ -7,10 +7,8 @@
 
   type SuccessOrder = {
     id: string;
-    items: { name: string; qty: number; price: number }[];
+    items: { name: string; qty: number; price: number; oldPrice?: number | null }[];
     total: number;
-    bonusWriteOff: number;
-    payable: number;
     method: 'delivery' | 'pickup';
   };
 
@@ -53,30 +51,20 @@
             <div class="order-item">
               <span class="order-item__name">{item.name}</span>
               <span class="order-item__qty">{item.qty} шт.</span>
-              <span class="order-item__sum">{formatPrice(item.price * item.qty)} ₽</span>
+              <span class="order-item__sum">
+                {#if item.oldPrice && item.oldPrice > item.price}
+                  <s>{formatPrice(item.oldPrice * item.qty)} ₽</s>
+                {/if}
+                {formatPrice(item.price * item.qty)} ₽
+              </span>
             </div>
           {/each}
         </div>
         <div class="card__rows">
-          {#if order.bonusWriteOff > 0}
-            <div class="row">
-              <span>Товары:</span>
-              <b>{formatPrice(order.total)} ₽</b>
-            </div>
-            <div class="row row--bonus">
-              <span>Списание бонусов:</span>
-              <b>−{formatPrice(order.bonusWriteOff)} ₽</b>
-            </div>
-            <div class="row row--result">
-              <span>Товары после бонусов:</span>
-              <b>{formatPrice(order.payable)} ₽</b>
-            </div>
-          {:else}
-            <div class="row row--result">
-              <span>Итого:</span>
-              <b>{formatPrice(order.total)} ₽</b>
-            </div>
-          {/if}
+          <div class="row row--result">
+            <span>Итого:</span>
+            <b>{formatPrice(order.total)} ₽</b>
+          </div>
         </div>
       </div>
     {/if}
@@ -252,6 +240,11 @@
       color: #111827;
       font-weight: 700;
       white-space: nowrap;
+      s {
+        color: #9ca3af;
+        font-weight: 600;
+        margin-right: 6px;
+      }
     }
   }
   .row {

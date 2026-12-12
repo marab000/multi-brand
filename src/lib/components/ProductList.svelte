@@ -11,8 +11,6 @@
   export let showSort = true;
   // слот сортировки прячем на десктопе (каталог: сорт живёт в шапке с H1)
   export let sortSlotMobileOnly = false;
-  export let bonusPercent = 0;
-  export let excludedBrands: string[] = [];
   function goToPage(p: number) {
     const params = new URLSearchParams($page.url.searchParams);
     params.set('page', String(p));
@@ -45,7 +43,7 @@
   {/if}
   <div class="grid">
     {#each products as product (product.id)}
-      <ProductCard {product} {bonusPercent} {excludedBrands} />
+      <ProductCard {product} />
     {/each}
   </div>
   {#if pages > 1}

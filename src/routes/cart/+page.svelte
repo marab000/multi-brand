@@ -4,50 +4,14 @@
   import { cart } from '$lib/stores/cart';
   import { imgUrl } from '$lib/s3Public';
   import { formatPrice } from '$lib/utils/formatPrice';
-  import { applyCartDiscount, isDiscountExcludedBrand } from '$lib/utils/pricing';
   import BonusIcon from '$lib/components/BonusIcon.svelte';
   import CartPdfExport from '$lib/components/CartPdfExport.svelte';
   import { Menu, Minus, Plus, Trash, ArrowRight, ShoppingBag } from 'lucide-svelte';
   import cartEmptyImage from '$lib/assets/cart-empty.webp';
   let { data } = $props<{ data: PageData }>();
-  const cartDiscountPercent = data.cartDiscountPercent ?? 0;
-  const excludedBrands = data.excludedBrands ?? [];
-  // матрица «бренд × категория» (з.8 ТЗ): матричные товары корзинный процент не получают
-  const brandGroupDiscounts = data.brandGroupDiscounts ?? [];
-  const matchMatrixPercent = (brand?: string | null, group?: string | null) => {
-    if (!brand || !group) return 0;
-    const b = brand.toLowerCase();
-    const g = group.toLowerCase();
-    for (const rule of brandGroupDiscounts) {
-      if (rule.brand.toLowerCase() === b && rule.group === g) return rule.percent;
-    }
-    return 0;
-  };
-  const isMatrixItem = (i: {
-    brand?: string | null;
-    catalogGroup?: string | null;
-    matrixDiscounted?: boolean;
-  }) => i.matrixDiscounted === true || matchMatrixPercent(i.brand, i.catalogGroup) > 0;
-  // Скидка корзины показывается не снижением цены, а бонусами: начисляем баллы
-  // и сразу списываем их в счёт оплаты (сумма к оплате меньше на bonusWriteOff)
-  const itemDiscountedPrice = (i: {
-    price: number;
-    qty: number;
-    brand?: string | null;
-    protected?: boolean;
-    catalogGroup?: string | null;
-    matrixDiscounted?: boolean;
-  }) =>
-    isDiscountExcludedBrand(i.brand, i.protected, excludedBrands) || isMatrixItem(i)
-      ? i.price
-      : applyCartDiscount(i.price, cartDiscountPercent);
+  // цены в корзине = цены витрины (матрица «бренд × категория» уже в item.price
+  // после sync); отдельной корзинской скидки больше нет — только матрица
   const total = $derived($cart.reduce((sum, i) => sum + i.price * i.qty, 0));
-  const totalWithDiscount = $derived(
-    $cart.reduce((sum, i) => sum + itemDiscountedPrice(i) * i.qty, 0)
-  );
-  const bonusWriteOff = $derived(Math.max(0, total - totalWithDiscount));
-  const hasBonusWriteOff = $derived(bonusWriteOff > 0);
-  const payable = $derived(total - bonusWriteOff);
   const itemsCount = $derived($cart.reduce((sum, i) => sum + i.qty, 0));
   const countLabel = $derived(
     itemsCount % 10 === 1 && itemsCount % 100 !== 11
@@ -102,9 +66,18 @@
               {#if item.color}
                 <p class="sub">{item.color}</p>
               {/if}
-              <p class="price">{formatPrice(item.price * item.qty)} ₽</p>
-              {#if item.oldPrice && item.oldPrice > item.price}
-                <!-- выгода не зачёркиванием, а баллами: сколько баллов получит юзер за покупку -->
+              <!-- матричная скидка видна и в корзине: зачёркнутая РРЦ + процент -->
+              <p class="price">
+                {#if item.oldPrice && item.oldPrice > item.price}
+                  <s class="price__old">{formatPrice(item.oldPrice * item.qty)} ₽</s>
+                {/if}
+                {formatPrice(item.price * item.qty)} ₽
+                {#if item.oldPrice && item.oldPrice > item.price}
+                  <span class="price__badge">-{Math.round((1 - item.price / item.oldPrice) * 100)}%</span>
+                {/if}
+              </p>
+              {#if item.bundle && item.oldPrice && item.oldPrice > item.price}
+                <!-- выгода комплекта — баллами (механика «Собери комплект», п.15) -->
                 <p class="bonus-points"><BonusIcon /> + {formatPrice((item.oldPrice - item.price) * item.qty)} баллов</p>
               {/if}
               {#if item.bundle}
@@ -147,34 +120,15 @@
               </span>
             </div>
           {/if}
-          {#if hasBonusWriteOff}
-            <div class="bonus-card">
-              <div class="bonus-card__head">
-                <BonusIcon />
-                <span>Бонусы применены</span>
-              </div>
-              <p class="bonus-card__sum">Списано {formatPrice(bonusWriteOff)} ₽</p>
-            </div>
-          {/if}
           <div class="rows">
             <div class="row">
               <span>Товары ({itemsCount}):</span>
               <b>{formatPrice(total)} ₽</b>
             </div>
-            {#if hasBonusWriteOff}
-              <div class="row row--bonus">
-                <span>Списание бонусов:</span>
-                <b>−{formatPrice(bonusWriteOff)} ₽</b>
-              </div>
-            {/if}
-            <div class="row">
-              <span>Стоимость товара после бонусов:</span>
-              <b>{formatPrice(payable)} ₽</b>
-            </div>
           </div>
           <div class="total-block">
             <span>Итого</span>
-            <b>{formatPrice(payable)} ₽</b>
+            <b>{formatPrice(total)} ₽</b>
           </div>
           <p class="delivery-note">Стоимость и сроки доставки уточняются при оформлении</p>
           <div class="actions">
@@ -319,7 +273,23 @@
         font-size: 1rem;
         font-weight: 700;
         line-height: 1.15;
-        white-space: nowrap;
+        white-space: normal;
+        .price__old {
+          color: #9ca3af;
+          font-weight: 600;
+          margin-right: 6px;
+        }
+        .price__badge {
+          display: inline-block;
+          margin-left: 6px;
+          padding: 1px 6px;
+          border-radius: 6px;
+          background: #fbf3cd;
+          color: #a16207;
+          font-size: 0.7rem;
+          font-weight: 700;
+          vertical-align: 1px;
+        }
       }
       .bundle-badge {
         display: inline-flex;
