@@ -1,6 +1,7 @@
 import type { PageServerLoad } from './$types';
 import { getBrandConfig } from '$lib/server/tetrasis';
 import { getHomeHits } from '$lib/server/homeHits';
+import { getSale } from '$lib/server/sale';
 import { getSeoOverride, safeCanonical } from '$lib/server/seoOverrides';
 import { replaceCityPlaceholders } from '$lib/server/cityPlaceholders';
 
@@ -29,6 +30,24 @@ export const load: PageServerLoad = async ({ fetch, locals }) => {
       hits = [];
     }
 
+    // Акции (ТЗ 04.12.2026 з.6): промо Тетриса (settings.tetrasis_sale),
+    // до 6 карточек на главной; без slug карточка не откроет /sale/[slug]
+    let salePromos: {
+      slug: string;
+      headline: string;
+      image: string | null;
+      dateText: string | null;
+    }[] = [];
+    try {
+      const sale = await getSale();
+      salePromos = sale.promos
+        .filter((p) => p.slug)
+        .slice(0, 6)
+        .map((p) => ({ slug: p.slug, headline: p.headline, image: p.image, dateText: p.dateText }));
+    } catch {
+      salePromos = [];
+    }
+
   const seoO = await getSeoOverride('home');
 
     return {
@@ -36,6 +55,7 @@ export const load: PageServerLoad = async ({ fetch, locals }) => {
       mobileSlides: data.mobile || [],
       hits,
       syncBrands,
+      salePromos,
       city: locals.city,
       meta: {
         title: seoO?.title ||
@@ -57,6 +77,7 @@ export const load: PageServerLoad = async ({ fetch, locals }) => {
       mobileSlides: [],
       hits: [],
       syncBrands: [],
+      salePromos: [],
       city: locals.city
     };
   }

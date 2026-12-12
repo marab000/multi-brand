@@ -1,6 +1,6 @@
 <script lang="ts">
   import {
-    CheckCircle,
+    BadgePercent,
     ChevronDown,
     Wind,
     ChevronRight,
@@ -8,12 +8,8 @@
     ShieldCheck,
     Wrench
   } from 'lucide-svelte';
-  import { toast } from 'svelte-sonner';
   import Slider from '$lib/components/Slider.svelte';
   import { cityForms } from '$lib/cityForms';
-  import { apiFetch } from '$lib/api';
-  import { phoneMask } from '$lib/actions/phoneMask';
-  import { isValidRuPhone, normalizeRuPhone } from '$lib/utils/phone';
   // фото плиток kit-блоков (ревью 23.11: фото из папки qweqwe123, V-ZUG/ASKO/Bosch/Liebherr)
   import kitbOven from '$lib/assets/promo/kitb-oven-vzug.webp';
   import kitbHob from '$lib/assets/promo/kitb-hob-asko.webp';
@@ -34,7 +30,6 @@
   import ReviewsSection from '$lib/components/ReviewsSection.svelte';
   import BrandsGrid from '$lib/components/BrandsGrid.svelte';
   import SelectionQuiz from '$lib/components/SelectionQuiz.svelte';
-  import LeadRequestModal from '$lib/components/LeadRequestModal.svelte';
   import PromoOffer from '$lib/components/PromoOffer.svelte';
   import omoikiriKitchen from '$lib/assets/promo/omoikiri-kitchen.webp';
   import omoikiriFaucet from '$lib/assets/promo/omoikiri-faucet.webp';
@@ -45,7 +40,6 @@
   import acMobile from '$lib/assets/promo/ac-mobile.webp';
   import askoQuizPhoto from '$lib/assets/promo/asko-quiz.webp';
   import liebherrQuizPhoto from '$lib/assets/promo/liebherr-quiz.webp';
-  import mvVisitBg from '$lib/assets/promo/mv-visit-bg.webp';
 
   let { data } = $props();
   const city = $derived(cityForms(data?.city));
@@ -73,69 +67,12 @@
   // Кондиционеры: сезонный блок, вернём через полгода (true = показать)
   const AC_ENABLED = false;
 
-  // карточка-комплект Omoikiri открывает форму заявки с предзаполненным сообщением
-  let bundleOpen = $state(false);
-  const bundlePrefill = [
-    'Запрос на расчёт комплекта Omoikiri:',
-    '— Мойка, смеситель и измельчитель в едином цвете',
-    '— Выгода при покупке комплектом до 15%'
-  ].join('\n');
-
-  // Блок «Выезд менеджера на дом» (ревью 25.11, вместо карточки визита в салон):
-  // инлайн-форма уходит в общий лид-конвейер /api/leads (письмо менеджеру).
-  // Согласие одно (две галочки — чужой паттерн, отпугивают), ссылки ведут
-  // на наши /privacy и /offer
-  let mvName = $state('');
-  let mvPhone = $state('');
-  let mvAddress = $state('');
-  let mvAgree = $state(false);
-  let mvLoading = $state(false);
-
-  const mvSubmit = async () => {
-    if (!mvName.trim()) {
-      toast.error('Введите имя');
-      return;
-    }
-    if (!isValidRuPhone(mvPhone)) {
-      toast.error('Введите корректный номер телефона');
-      return;
-    }
-    if (!mvAddress.trim()) {
-      toast.error('Введите адрес');
-      return;
-    }
-    if (!mvAgree) {
-      toast.error('Подтвердите согласие на обработку данных');
-      return;
-    }
-    if (mvLoading) return;
-    mvLoading = true;
-    try {
-      await apiFetch(fetch, '/api/leads', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          name: mvName.trim(),
-          phone: normalizeRuPhone(mvPhone),
-          message: `Заявка на выезд менеджера. Адрес: ${mvAddress.trim()}`,
-          source: 'manager-visit'
-        })
-      });
-      if (typeof window !== 'undefined') window.ym?.(108518016, 'reachGoal', 'lead_submit');
-      toast.success('Заявка отправлена — менеджер свяжется с вами');
-      mvName = '';
-      mvPhone = '';
-      mvAddress = '';
-      mvAgree = true;
-    } catch {
-      toast.error('Не удалось отправить заявку');
-    } finally {
-      mvLoading = false;
-    }
-  };
-
   // «Хиты продаж» на мобилке: сначала 4 карточки, «Смотреть ещё» раскрывает список
   let hitsExpanded = $state(false);
+
+  // обложки акций лежат на tetrasis-bt.ru и со временем 404-ят (чистка их
+  // /upload) — при ошибке загрузки показываем заглушку вместо пустой картинки
+  let brokenSaleCovers = $state<Record<string, boolean>>({});
 
   // Комплектные блоки (референсы заказчика) вместо «Популярных категорий».
   // Карточки ведут в свои категории каталога. По ревью 17.11.2026: у блоков
@@ -378,9 +315,12 @@
   {/if}
 </svelte:head>
 
+<!-- H1 скрытый (з.12.2026: заказчик вернул скрытый вариант) — роботам и скринридерам
+     виден, людям нет. Город поддомена склоняется: в Казани/в Москве/в Уфе -->
+<h1 class="sr-only">Бытовая техника в {city.prep}</h1>
+
 <!-- если все слайды скрыты — блока нет вовсе: aspect-ratio на секции держал бы пустое место -->
 {#if mobileImages.length || desktopImages.length}
-  <h1 class="sr-only">Бытовая техника в {city.prep} — интернет-магазин «Мультибренд»</h1>
   <section class="hero-section overflow-hidden rounded-2xl">
     {#if mobileImages.length}
       <div class="block lg:hidden">
@@ -433,12 +373,14 @@
   </section>
 {/if}
 
+<!-- ТЗ 02.12.2026 з.6: ASKO-квиз и «Всё для удобной покупки» поменяны местами —
+     квиз выше, привилегии под ним -->
 <section>
-  <PrivilegesSection />
+  <SelectionQuiz quiz={askoQuiz} />
 </section>
 
 <section>
-  <SelectionQuiz quiz={askoQuiz} />
+  <PrivilegesSection />
 </section>
 
 <section>
@@ -463,12 +405,8 @@
            измельчители; плашки «Японское качество» и счётчики моделей сняты,
            стрелки белые (базовый кружок без gold-модификатора) -->
 
-      <!-- зелёная карточка-комплект: открывает форму заявки на расчёт комплекта -->
-      <button
-        type="button"
-        class="omo-card omo-card--green omo-card--bundle"
-        onclick={() => (bundleOpen = true)}
-      >
+      <!-- зелёная карточка-комплект: переход в квиз (/podbor), ТЗ 02.12.2026 з.13 -->
+      <a href="/podbor" class="omo-card omo-card--green omo-card--bundle">
         <img
           class="omo-card__side"
           src={omoikiriKit}
@@ -480,7 +418,7 @@
           <span class="omo-card__name">Собери комплект для кухни с выгодой до 15%</span>
         </span>
         <span class="omo-card__arrow"><ChevronRight size={18} strokeWidth={2.4} /></span>
-      </button>
+      </a>
 
       <!-- тёмная фото-карточка: мойки (сгенерированная сцена кухни, заменит товарное фото) -->
       <a href="/catalog/kuhonnye-moyki?brand=Omoikiri" class="omo-card omo-card--photo">
@@ -509,7 +447,6 @@
     </div>
   </div>
 </section>
-<LeadRequestModal bind:open={bundleOpen} prefill={bundlePrefill} />
 
 {#if AC_ENABLED}
   <section>
@@ -566,84 +503,34 @@
   <ReviewsSection />
 </section>
 
-<section>
-  <div class="mv-visit" style="--mv-bg: url({mvVisitBg})">
-    <!-- ревью 25.11: вместо «Познакомьтесь с техникой лично» — блок «Выезд менеджера
-         на дом» (референс заказчика). Фон-фото — тёмная кухня (актив заказчика),
-         поверх затемняющий градиент для читаемости текста.
-         Заявки уходят в общий лид-конвейер /api/leads. -->
-    <div class="mv-visit__info">
-      <h2 class="mv-visit__title">Выезд менеджера на дом — <span>бесплатно!</span></h2>
-      <p class="mv-visit__lead">Замер, подбор техники, консультация — у вас на кухне</p>
-      <p class="mv-visit__text">
-        Расскажите о вашем проекте — менеджер приедет на объект, снимет размеры ниш, поможет
-        подобрать технику под интерьер и бюджет и сразу посчитает стоимость комплекта.
-      </p>
-      <ul class="mv-visit__points">
-        <li><CheckCircle size={20} strokeWidth={1.8} /> Удобное для вас время</li>
-        <li><CheckCircle size={20} strokeWidth={1.8} /> Замер ниш на объекте</li>
-        <li><CheckCircle size={20} strokeWidth={1.8} /> Подбор комплекта под проект</li>
-        <li><CheckCircle size={20} strokeWidth={1.8} /> Расчёт стоимости на месте</li>
-      </ul>
-      <p class="mv-visit__note">
-        * Бесплатно при заказе комплекта от двух моделей крупной бытовой техники.
-      </p>
+<!-- ТЗ 04.12.2026 з.6: на месте убранного «Выезда менеджера» — раздел «Акции»
+     (промо Тетриса из settings.tetrasis_sale, карточки ведут на /sale/[slug]) -->
+{#if data.salePromos?.length}
+  <section>
+    <h2 class="section-title">Акции</h2>
+    <div class="sales-grid">
+      {#each data.salePromos as promo (promo.slug)}
+        <a class="sales-card" href={`/sale/${promo.slug}`}>
+          {#if promo.image && !brokenSaleCovers[promo.slug]}
+            <img
+              class="sales-card__cover"
+              src={promo.image}
+              alt={promo.headline}
+              loading="lazy"
+              onerror={() => (brokenSaleCovers[promo.slug] = true)}
+            />
+          {:else}
+            <div class="sales-card__noimg"><BadgePercent size={26} strokeWidth={2} /></div>
+          {/if}
+          <div class="sales-card__body">
+            <span class="sales-card__name">{promo.headline}</span>
+            {#if promo.dateText}<span class="sales-card__date">{promo.dateText}</span>{/if}
+          </div>
+        </a>
+      {/each}
     </div>
-    <form
-      class="mv-visit__form"
-      onsubmit={(e) => {
-        e.preventDefault();
-        void mvSubmit();
-      }}
-    >
-      <h3>Оставить заявку на выезд</h3>
-      <input
-        class="input primary"
-        type="text"
-        placeholder="Ваше имя *"
-        autocomplete="name"
-        bind:value={mvName}
-        disabled={mvLoading}
-      />
-      <div class="with-prefix">
-        <span class="prefix">+7</span>
-        <input
-          class="input primary"
-          type="tel"
-          placeholder="999 123 45 67"
-          autocomplete="tel"
-          inputmode="numeric"
-          value={mvPhone}
-          use:phoneMask={{ value: mvPhone, onAccept: (digits) => (mvPhone = digits) }}
-          disabled={mvLoading}
-        />
-      </div>
-      <input
-        class="input primary"
-        type="text"
-        placeholder="Адрес *"
-        bind:value={mvAddress}
-        disabled={mvLoading}
-      />
-      <label class="checkbox secondary">
-        <input type="checkbox" bind:checked={mvAgree} disabled={mvLoading} />
-        <span class="box"></span>
-        <span class="text">
-          Я соглашаюсь с <a href="/privacy" target="_blank" rel="noopener">политикой
-          конфиденциальности</a> и <a href="/offer" target="_blank" rel="noopener">условиями
-          оферты</a> на обработку персональных данных
-        </span>
-      </label>
-      <button
-        class="btn primary mv-visit__submit"
-        type="submit"
-        disabled={!mvAgree || mvLoading}
-      >
-        {mvLoading ? 'Отправляем...' : 'Отправить заявку'}
-      </button>
-    </form>
-  </div>
-</section>
+  </section>
+{/if}
 
 <section class="guarantee">
   <div class="guarantee__head">
@@ -731,134 +618,6 @@
       display: inline-flex;
     }
   }
-  // «Выезд менеджера на дом» (ревью 25.11): тёмный блок, слева текст с чек-пунктами,
-  // справа белая форма заявки. Фон — фото кухни (актив заказчика) + затемняющий
-  // градиент слева (текст) направо; внизу стоп — градиент-заглушка без фото.
-  .mv-visit {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) 400px;
-    gap: $sp-4;
-    align-items: center;
-    padding: $sp-6;
-    border-radius: 24px;
-    background-image:
-      linear-gradient(
-        95deg,
-        rgba(10, 14, 11, 0.85) 0%,
-        rgba(10, 14, 11, 0.6) 45%,
-        rgba(10, 14, 11, 0.3) 100%
-      ),
-      var(--mv-bg, linear-gradient(105deg, #0c120d 0%, #141d16 55%, #24352a 100%));
-    background-size: cover;
-    background-position: center;
-    background-repeat: no-repeat;
-    @media (max-width: 1023px) {
-      grid-template-columns: 1fr;
-      padding: $sp-4;
-      border-radius: 16px;
-    }
-
-    &__info {
-      display: flex;
-      flex-direction: column;
-      gap: $sp-3;
-      color: #fff;
-    }
-
-    &__title {
-      margin: 0;
-      max-width: 22ch;
-      color: #fff;
-      text-transform: uppercase;
-      font-size: clamp(1.5rem, 2.6vw, 2.25rem);
-      font-weight: 800;
-      line-height: 1.12;
-      letter-spacing: 0.01em;
-      span {
-        color: #3fae5a;
-      }
-    }
-
-    &__lead {
-      margin: 0;
-      font-size: 1.125rem;
-      font-weight: 600;
-    }
-
-    &__text {
-      margin: 0;
-      max-width: 52ch;
-      font-size: 0.9375rem;
-      line-height: 1.55;
-      color: rgba(255, 255, 255, 0.72);
-    }
-
-    &__points {
-      display: grid;
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-      gap: $sp-2 $sp-4;
-      margin: 0;
-      padding: 0;
-      list-style: none;
-      li {
-        display: flex;
-        align-items: center;
-        gap: $sp-2;
-        font-size: 0.9375rem;
-        color: rgba(255, 255, 255, 0.92);
-      }
-      li :global(svg) {
-        flex-shrink: 0;
-        color: #3fae5a;
-      }
-      @media (max-width: 560px) {
-        grid-template-columns: 1fr;
-      }
-    }
-
-    &__note {
-      margin: 0;
-      max-width: 52ch;
-      font-size: 0.8125rem;
-      line-height: 1.5;
-      color: rgba(255, 255, 255, 0.5);
-    }
-
-    &__form {
-      display: grid;
-      gap: 10px;
-      padding: $sp-4;
-      border: 1px solid rgba(255, 255, 255, 0.14);
-      border-radius: 16px;
-      background: #fff;
-      h3 {
-        margin: 0;
-        font-size: 1.125rem;
-        font-weight: 700;
-        color: #111827;
-      }
-      :global(.checkbox .text a) {
-        color: $green;
-        text-decoration: underline;
-        text-underline-offset: 2px;
-      }
-    }
-
-    // зелёная CTA — цвет/форма общие (.btn.primary), здесь только геометрия
-    &__submit {
-      height: 48px;
-      border-radius: 10px;
-      font-size: 0.9375rem;
-      font-weight: 700;
-      text-transform: uppercase;
-      letter-spacing: 0.02em;
-      &:disabled {
-        opacity: 0.55;
-        cursor: not-allowed;
-      }
-    }
-  }
-
   .hero-section {
     margin-top: 0;
 
@@ -881,6 +640,67 @@
   // размер/вес/цвет — из глобального h2 (typography.scss), здесь только выравнивание
   .section-title {
     text-align: center;
+  }
+  // «Акции» (ТЗ 04.12.2026 з.6): карточка — обложка 16:10, заголовок до 2 строк,
+  // дата под ним. Мокап — 2 колонки на мобилке, 3 на десктопе (ровно 6 карточек)
+  .sales-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 16px;
+    @media (min-width: 640px) {
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+  }
+  .sales-card {
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    border: 1px solid rgba(15, 23, 42, 0.07);
+    border-radius: 16px;
+    background: #fff;
+    text-decoration: none;
+    color: inherit;
+    transition:
+      transform 0.2s ease,
+      box-shadow 0.2s ease;
+    &:hover {
+      transform: translateY(-3px);
+      box-shadow: 0 12px 28px rgba(0, 0, 0, 0.08);
+    }
+    &__cover {
+      width: 100%;
+      aspect-ratio: 16 / 10;
+      object-fit: cover;
+    }
+    &__noimg {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      aspect-ratio: 16 / 10;
+      background: linear-gradient(135deg, rgba($green, 0.08), rgba($yellow, 0.1));
+      color: $green;
+    }
+    &__body {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      padding: 14px 16px 16px;
+    }
+    &__name {
+      font-size: 0.9375rem;
+      font-weight: 700;
+      line-height: 1.3;
+      color: #111827;
+      display: -webkit-box;
+      -webkit-box-orient: vertical;
+      -webkit-line-clamp: 2;
+      line-clamp: 2;
+      overflow: hidden;
+    }
+    &__date {
+      font-size: 0.8125rem;
+      color: #64748b;
+    }
   }
   .articles-home__head {
     display: flex;
@@ -1241,7 +1061,7 @@
       line-height: 1.2;
     }
     // карточка-комплект (референс): заголовок + золотой подзаголовок стеком, мойка справа.
-    // это <button> (открывает форму заявки) — сбрасываем кнопочные дефолты под карточку
+    // ТЗ 02.12.2026 з.13: это <a href="/podbor"> (переход в квиз) — сброс дефолтов оставлен
     &.omo-card--bundle {
       appearance: none;
       width: 100%;
