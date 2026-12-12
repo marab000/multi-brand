@@ -108,7 +108,8 @@ async function main() {
       const brand = brands.find((b) => b.source === 'tetrasis' && haystack.includes(normalize(b.name))) ?? null;
       all.push({
         headline: promo.headline ?? '',
-        brand,
+        // в данных ждут строку — имя бренда (SalePromo.brand: string | null)
+        brand: brand?.name ?? null,
         url: absolute(promo.url),
         image: absolute(promo.image?.[0] ?? null),
         datePublished: promo.datePublished ?? null
